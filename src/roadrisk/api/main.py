@@ -278,6 +278,10 @@ def risk(
     crime = _state.get("crime")
     if crime is not None:
         resp["crime_risk"] = crime.risk(segment_id, ts)
+    # Kural tabanlı önlem önerileri (source=rule_based etiketli — model çıktısı değil).
+    from roadrisk.product import interventions as interventions_mod
+
+    resp["interventions"] = interventions_mod.suggest(exp["factors"])
     if detail:
         frame = svc._feature_frame([segment_id], ts).iloc[0]
         resp["detail"] = {
@@ -382,6 +386,19 @@ def priority_endpoint(
     if len(_PRIORITY_CACHE) > 16:
         _PRIORITY_CACHE.popitem(last=False)
     return payload
+
+
+@app.get("/report/weekly")
+def weekly_report():  # noqa: ANN201 - FileResponse (lazy import)
+    """En son üretilmiş haftalık brifing HTML'ini döner (make report)."""
+    from fastapi.responses import FileResponse
+
+    from roadrisk.product.report import REPORTS_DIR
+
+    files = sorted(REPORTS_DIR.glob("briefing_*.html"))
+    if not files:
+        raise HTTPException(404, "Brifing yok — önce `make report`.")
+    return FileResponse(files[-1], media_type="text/html")
 
 
 @app.get("/backtest/summary")

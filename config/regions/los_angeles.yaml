@@ -1,0 +1,22 @@
+# Los Angeles — Downtown ilçesi (bölge-değişimi kanıtı, Faz 9 / WP9).
+# Sınırlı bbox: tüm LA ~500k+ kenar olur; demo bütçesi için Downtown çevresi.
+# Kullanım:
+#   ROADRISK_REGION=los_angeles ROADRISK_MODELS_DIR=models/la \
+#     make data features train
+region_name: "Los Angeles (Downtown), California"
+place: null          # place çözümü kapalı → bbox'tan graf kurulur
+bbox:
+  north: 34.077
+  south: 34.010
+  east: -118.200
+  west: -118.290
+
+# Veri yolları SF verisinden ayrılır (SF önbelleği bozulmaz).
+paths:
+  raw: "data/la/raw"
+  interim: "data/la/interim"
+  processed: "data/la/processed"
+
+# Suç katmanı: SFPD şeması SF'ye özgüdür; LA için LAPD veri seti ayrıca
+# eşlenmedikçe katman DÜRÜSTÇE kapalıdır (uydurma yok).
+crime: null

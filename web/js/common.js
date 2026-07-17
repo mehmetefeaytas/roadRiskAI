@@ -1,0 +1,404 @@
+/* RoadRisk AI — ortak çekirdek: durum, harita, segment katmanı, zaman kontrolü,
+   paylaşılan segment kartı. Tüm metrikler canlı API'den (gerçek modellerden).
+   Zaman modları: "replay" (geçmiş verinin simülasyonu) | "forecast"
+   (şimdi..+48s, gerçek Open-Meteo tahmini) — rozet ve API `mode` alanı ile
+   dürüstçe etiketlenir. */
+
+"use strict";
+
+const API = (window.ROADRISK_API || "http://127.0.0.1:8000");
+const GUN = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
+const AY = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
+const state = {
+  mode: "city",                       // city | fleet
+  timeMode: "replay",                 // replay | forecast
+  replay: { startMs: null, hours: 0, idx: 0 },
+  forecast: { startMs: null, hours: 49, idx: 0 },
+  playing: false, timer: null, stepHours: 6, stepMs: 800,
+  model: "catboost", crime: false,
+  segLayer: null, crimeLayer: null, routeLayers: [], focusMarker: null,
+  origin: null, dest: null, armed: "origin", routeActive: false,
+  persona: "high_value",
+  selectedSid: null, fetchToken: 0,
+  cityTab: "priority", fleetTab: "route",
+};
+
+/* Basit olay veriyolu: zaman/mod değişimlerine modüller abone olur. */
+const bus = {
+  _h: {},
+  on(ev, fn) { (this._h[ev] = this._h[ev] || []).push(fn); },
+  emit(ev, ...args) { (this._h[ev] || []).forEach(fn => fn(...args)); },
+};
+
+/* ---- yardımcılar ---- */
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function riskColor(s) {
+  const stops = [[0, [23, 166, 115]], [40, [230, 167, 0]], [70, [242, 102, 43]], [100, [220, 39, 67]]];
+  s = Math.max(0, Math.min(100, s));
+  for (let i = 1; i < stops.length; i++) {
+    if (s <= stops[i][0]) {
+      const [a, ca] = stops[i - 1], [b, cb] = stops[i];
+      const f = (s - a) / (b - a);
+      const c = ca.map((v, k) => Math.round(v + f * (cb[k] - v)));
+      return `rgb(${c[0]},${c[1]},${c[2]})`;
+    }
+  }
+  return "rgb(220,39,67)";
+}
+function crimeColor(s) {
+  // Mor skala — kaza rampasından görsel olarak ayrık (suç = ayrı kavram).
+  const stops = [[0, [237, 233, 254]], [50, [139, 92, 246]], [100, [91, 33, 182]]];
+  s = Math.max(0, Math.min(100, s));
+  for (let i = 1; i < stops.length; i++) {
+    if (s <= stops[i][0]) {
+      const [a, ca] = stops[i - 1], [b, cb] = stops[i];
+      const f = (s - a) / (b - a);
+      const c = ca.map((v, k) => Math.round(v + f * (cb[k] - v)));
+      return `rgb(${c[0]},${c[1]},${c[2]})`;
+    }
+  }
+  return "rgb(91,33,182)";
+}
+function tw() { return state.timeMode === "replay" ? state.replay : state.forecast; }
+function isoAt(idx) { const t = tw(); return new Date(t.startMs + idx * 3600e3).toISOString(); }
+function isoNow() { return isoAt(tw().idx); }
+function dateNow() { return isoNow().slice(0, 10); }
+function fmtNow() {
+  const t = tw();
+  const d = new Date(t.startMs + t.idx * 3600e3);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  return { text: `${d.getUTCDate()} ${AY[d.getUTCMonth()]} ${d.getUTCFullYear()} · ${hh}:00 UTC`,
+           wk: GUN[d.getUTCDay()] };
+}
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("show"), 2400);
+}
+async function jget(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(String(r.status));
+  return r.json();
+}
+async function jpost(url, body) {
+  const r = await fetch(url, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(String(r.status));
+  return r.json();
+}
+function wxIcon(code) {
+  if (code == null) return "🌡️";
+  if (code === 0) return "☀️";
+  if (code <= 3) return "⛅";
+  if (code === 45 || code === 48) return "🌫️";
+  if (code >= 51 && code <= 67) return "🌧️";
+  if (code >= 71 && code <= 77) return "🌨️";
+  if (code >= 80 && code <= 82) return "🌦️";
+  if (code >= 95) return "⛈️";
+  return "🌤️";
+}
+
+/* ---- harita (aydınlık, ücretsiz sağlayıcılar + otomatik yedek) ----
+   CartoCDN bazı ağlardan erişilemiyor; varsayılan standart OSM, hata hâlinde
+   sıradaki ücretsiz sağlayıcıya geçilir. */
+const TILE_PROVIDERS = [
+  { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    opts: { attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a> katkıcıları', maxZoom: 19 } },
+  { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    opts: { attribution: "© Esri — World Street Map", maxZoom: 19 } },
+  { url: "https://{s}.basemap.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+    opts: { attribution: '© OpenStreetMap © <a href="https://carto.com/">CARTO</a>',
+            subdomains: "abcd", maxZoom: 20 } },
+];
+const map = L.map("map", { zoomControl: true }).setView([37.773, -122.431], 13);
+let baseLayer = null;
+function mountBasemap(i) {
+  if (i >= TILE_PROVIDERS.length) return;
+  const p = TILE_PROVIDERS[i];
+  if (baseLayer) map.removeLayer(baseLayer);
+  baseLayer = L.tileLayer(p.url, p.opts).addTo(map);
+  let errors = 0, loaded = false;
+  baseLayer.on("tileload", () => { loaded = true; errors = 0; });
+  baseLayer.on("tileerror", () => {
+    errors += 1;
+    if (!loaded && errors >= 4) mountBasemap(i + 1);
+  });
+}
+mountBasemap(0);
+map.createPane("crimePane"); map.getPane("crimePane").style.zIndex = 640;
+map.createPane("routes"); map.getPane("routes").style.zIndex = 650;
+
+/* ---- segment katmanları (kaza riski + opsiyonel suç) ---- */
+async function refreshSegments() {
+  const b = map.getBounds();
+  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(",");
+  const token = ++state.fetchToken;
+  const inc = "interval" + (state.crime ? ",crime" : "");
+  let data;
+  try {
+    data = await jget(`${API}/segments?t=${encodeURIComponent(isoNow())}&bbox=${bbox}` +
+                      `&model=${state.model}&include=${inc}`);
+  } catch (e) { toast("Segmentler alınamadı — API çalışıyor mu?"); return; }
+  if (token !== state.fetchToken) return;
+  paintModeBadge(data.mode);
+
+  if (state.segLayer) map.removeLayer(state.segLayer);
+  if (state.crimeLayer) { map.removeLayer(state.crimeLayer); state.crimeLayer = null; }
+
+  // Suç alt-katmanı: mor geniş zemin çizgisi (kaza rampasının ALTINDA).
+  if (state.crime) {
+    state.crimeLayer = L.geoJSON(data.geojson, {
+      pane: "crimePane",
+      style: f => {
+        const c = f.properties.crime_risk || 0;
+        // Yüzdelik skor şehrin yarısını >50 yapar; haritayı boğmamak için
+        // yalnız gerçekten yoğun koridorlar (üst dilim) belirginleşir.
+        const t = Math.max(0, (c - 55) / 45);          // 0..1, 55 altı görünmez
+        return { color: crimeColor(c), weight: 2 + t * 9,
+                 opacity: t > 0 ? 0.08 + t * t * 0.55 : 0 };
+      },
+      interactive: false,
+    }).addTo(map);
+  }
+
+  state.segLayer = L.geoJSON(data.geojson, {
+    style: f => {
+      const p = f.properties;
+      const s = p.risk_score;
+      let base = 0.5 + (s / 100) * 0.45;
+      // Belirsizlik görselleştirme: geniş bantlı segmentler soluklaşır.
+      const width = (p.risk_hi != null && p.risk_lo != null) ? p.risk_hi - p.risk_lo : 0;
+      if (width > 25) base *= 0.45;
+      return { color: riskColor(s), weight: 1.5 + (s / 100) * 4.5,
+               opacity: state.routeActive ? base * 0.25 : base };
+    },
+    onEachFeature: (f, layer) => {
+      layer.on("click", () => selectSegment(f.properties.segment_id));
+      layer.on("mouseover", () => layer.setStyle({ weight: 7, opacity: 1 }));
+      layer.on("mouseout", () => state.segLayer.resetStyle(layer));
+    },
+  }).addTo(map);
+}
+
+function paintModeBadge(mode) {
+  const badge = document.getElementById("modeBadge");
+  if (mode === "forecast") {
+    badge.textContent = "Tahmin (48 saat) · gerçek hava tahmini";
+    badge.classList.add("forecast");
+  } else {
+    badge.textContent = "Simüle gerçek zamanlı · replay";
+    badge.classList.remove("forecast");
+  }
+}
+
+/* ---- paylaşılan segment kartı ---- */
+async function selectSegment(sid) {
+  state.selectedSid = sid;
+  bus.emit("segment-tab");           // aktif modda Segment sekmesine geç
+  let exp;
+  try {
+    exp = await jget(`${API}/risk/${encodeURIComponent(sid)}` +
+                     `?t=${encodeURIComponent(isoNow())}&detail=true`);
+  } catch (e) { toast("Açıklama alınamadı."); return; }
+  document.getElementById("segHint").hidden = true;
+  const card = document.getElementById("segCard");
+  card.hidden = false;
+  const score = document.getElementById("segScore");
+  score.textContent = exp.risk_score; score.style.color = riskColor(exp.risk_score);
+  const band = document.getElementById("segBand");
+  band.textContent = exp.interval ? `[${exp.interval[0]}–${exp.interval[1]}]` : "";
+  band.title = "Belirsizlik bandı: bu skor bandındaki gerçek olay oranı aralığı (~%90 kapsam)";
+  document.getElementById("segProb").textContent = exp.prob.toFixed(4);
+  document.getElementById("segId").textContent = sid;
+  document.getElementById("segSummary").textContent = exp.summary;
+
+  const crimeRow = document.getElementById("segCrime");
+  if (exp.crime_risk != null) {
+    crimeRow.hidden = false;
+    document.getElementById("segCrimeVal").textContent = exp.crime_risk;
+  } else crimeRow.hidden = true;
+
+  const box = document.getElementById("segFactors");
+  box.replaceChildren();
+  exp.factors.forEach(fac => {
+    const up = fac.direction === "artırıcı";
+    const wrap = el("div", "factor " + (up ? "up" : "down"));
+    const row = el("div", "row");
+    row.append(el("span", "fname", fac.label),
+               el("span", "fpct", (up ? "+" : "−") + fac.contribution_pct.toFixed(0) + "%"));
+    const track = el("div", "track"); const fill = el("div", "fill"); track.append(fill);
+    wrap.append(row, track, el("div", "ftext", fac.text));
+    box.appendChild(wrap);
+    requestAnimationFrame(() => { fill.style.width = fac.contribution_pct + "%"; });
+  });
+
+  bus.emit("segment-selected", sid, exp);
+  renderDetail(exp.detail);
+  loadSparkline(sid);
+}
+
+function renderDetail(d) {
+  const box = document.getElementById("segDetail");
+  box.replaceChildren();
+  if (!d) return;
+  const groups = [
+    ["Yol", [["Tip", d.road.highway], ["Uzunluk (m)", d.road.length_m],
+      ["Şerit", d.road.lanes], ["Hız (km/s)", d.road.maxspeed_kph],
+      ["Kavşak der.", d.road.junction_degree], ["Virajlılık", d.road.sinuosity]]],
+    ["Hava", [["Yağış", d.weather.precipitation], ["Sıcaklık °C", d.weather.temperature_2m],
+      ["Rüzgâr", d.weather.wind_speed_10m]]],
+    ["Geçmiş", [["Toplam kaza", d.history.hist_crash_count], ["Son 30g", d.history.hist_crash_30d],
+      ["Komşu 30g", d.history.neigh_crash_30d]]],
+  ];
+  groups.forEach(([title, items]) => {
+    box.appendChild(el("h4", null, title));
+    const grid = el("div", "kv");
+    items.forEach(([k, v]) => {
+      const it = el("div", "item");
+      it.append(el("span", null, k), el("span", "v", v == null ? "—" : String(v)));
+      grid.appendChild(it);
+    });
+    box.appendChild(grid);
+  });
+}
+
+async function loadSparkline(sid) {
+  const wrap = document.getElementById("segSpark");
+  let tl;
+  try { tl = await jget(`${API}/risk/${encodeURIComponent(sid)}/timeline?date=${dateNow()}`); }
+  catch (e) { wrap.hidden = true; return; }
+  const pts = tl.points.map(p => p.risk_score);
+  const svg = document.getElementById("sparkSvg");
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const W = 240, H = 54, max = Math.max(100, ...pts);
+  const x = i => (i / 23) * W;
+  const y = v => H - 4 - (v / max) * (H - 8);
+  const NS = "http://www.w3.org/2000/svg";
+  const poly = document.createElementNS(NS, "polyline");
+  poly.setAttribute("fill", "none");
+  poly.setAttribute("stroke", "var(--accent)");
+  poly.setAttribute("stroke-width", "2");
+  poly.setAttribute("points", pts.map((v, i) => `${x(i)},${y(v)}`).join(" "));
+  svg.appendChild(poly);
+  const cur = document.createElementNS(NS, "circle");
+  const t = tw();
+  const h = new Date(t.startMs + t.idx * 3600e3).getUTCHours();
+  cur.setAttribute("cx", x(h)); cur.setAttribute("cy", y(pts[h] || 0));
+  cur.setAttribute("r", "3.5"); cur.setAttribute("fill", riskColor(pts[h] || 0));
+  svg.appendChild(cur);
+  wrap.hidden = false;
+}
+
+/* ---- hava rozeti ---- */
+async function refreshWeather() {
+  let w;
+  try { w = await jget(`${API}/weather?t=${encodeURIComponent(isoNow())}`); }
+  catch (e) { return; }
+  const badge = document.getElementById("wxBadge");
+  badge.replaceChildren();
+  badge.append(el("span", "ico", wxIcon(w.weather_code)));
+  const parts = [];
+  if (w.temperature_2m != null) parts.push(`${w.temperature_2m.toFixed(0)}°C`);
+  if (w.precipitation != null) parts.push(`${w.precipitation.toFixed(1)} mm`);
+  if (w.wind_speed_10m != null) parts.push(`${w.wind_speed_10m.toFixed(0)} km/s`);
+  if (w.mode === "forecast") parts.push("tahmin");
+  parts.forEach(v => badge.append(el("span", null, v)));
+}
+
+/* ---- zaman kontrolü (replay penceresi + 48s tahmin penceresi) ---- */
+const slider = document.getElementById("timeSlider");
+function paintTime() {
+  const f = fmtNow();
+  document.getElementById("nowText").textContent = f.text;
+  document.getElementById("nowWk").textContent = f.wk;
+}
+async function onTimeChanged() {
+  paintTime();
+  await refreshSegments();
+  refreshWeather();
+  bus.emit("time", isoNow());
+  if (state.selectedSid && !document.getElementById("segCard").hidden) {
+    const activeTab = state.mode === "city" ? state.cityTab : state.fleetTab;
+    if (activeTab === "segment" || activeTab === "fsegment") selectSegment(state.selectedSid);
+  }
+}
+slider.addEventListener("input", () => { tw().idx = +slider.value; paintTime(); });
+slider.addEventListener("change", () => { tw().idx = +slider.value; onTimeChanged(); });
+
+const playBtn = document.getElementById("playBtn");
+function tick() {
+  const t = tw();
+  t.idx = (t.idx + state.stepHours) % t.hours;
+  slider.value = t.idx; onTimeChanged();
+}
+playBtn.addEventListener("click", () => {
+  state.playing = !state.playing;
+  playBtn.textContent = state.playing ? "⏸" : "▶";
+  if (state.playing) state.timer = setInterval(tick, state.stepMs); else clearInterval(state.timer);
+});
+const speeds = [[6, 800, "6s / adım"], [24, 700, "1g / adım"], [1, 600, "1s / adım"]];
+let speedI = 0;
+document.getElementById("speedBtn").addEventListener("click", () => {
+  speedI = (speedI + 1) % speeds.length;
+  const [h, ms, lbl] = speeds[speedI];
+  state.stepHours = h; state.stepMs = ms;
+  document.getElementById("speedBtn").textContent = lbl;
+  if (state.playing) { clearInterval(state.timer); state.timer = setInterval(tick, ms); }
+});
+
+/* 48s tahmin anahtarı: kaydırıcı şimdi..+48s penceresine geçer. */
+document.getElementById("fcToggle").addEventListener("click", () => {
+  const btn = document.getElementById("fcToggle");
+  state.timeMode = state.timeMode === "replay" ? "forecast" : "replay";
+  const fc = state.timeMode === "forecast";
+  btn.setAttribute("aria-pressed", String(fc));
+  if (fc) {
+    const now = new Date(); now.setUTCMinutes(0, 0, 0);
+    state.forecast.startMs = now.getTime();
+    state.forecast.idx = Math.min(state.forecast.idx, 48);
+    document.getElementById("timeCap").textContent =
+      "Tahmin penceresi — önümüzdeki 48 saat, gerçek Open-Meteo hava tahminiyle skorlanır";
+    toast("Tahmin modu: şimdi → +48 saat");
+  } else {
+    document.getElementById("timeCap").textContent =
+      "Zaman kaydırıcısı — geçmiş veriyi aynı pipeline'dan yeniden oynatır";
+    toast("Replay modu: geçmiş veri penceresi");
+  }
+  const t = tw();
+  slider.min = 0; slider.max = t.hours - 1; slider.value = t.idx;
+  onTimeChanged();
+});
+
+/* ---- üst şerit kontrolleri ---- */
+document.querySelectorAll("#modelSeg button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.model = btn.dataset.model;
+    document.querySelectorAll("#modelSeg button").forEach(b =>
+      b.setAttribute("aria-pressed", String(b === btn)));
+    toast(state.model === "stgnn" ? "STGNN — günlük, merkez koridor" : "CatBoost — saatlik, tüm ağ");
+    refreshSegments();
+  });
+});
+document.getElementById("crimeToggle").addEventListener("click", () => {
+  state.crime = !state.crime;
+  const btn = document.getElementById("crimeToggle");
+  btn.setAttribute("aria-pressed", String(state.crime));
+  document.getElementById("legendCrime").hidden = !state.crime;
+  if (state.crime) toast("Suç katmanı: SFPD tarihsel yoğunluk indeksi (tahmin değil)");
+  refreshSegments();
+});
+
+map.on("moveend", () => { refreshSegments(); bus.emit("moveend"); });
+
+/* Dışa açılan çekirdek (city/fleet/app modülleri kullanır). */
+window.RR = {
+  API, state, bus, map, el, riskColor, crimeColor,
+  isoNow, dateNow, isoAt, tw, toast, jget, jpost,
+  refreshSegments, refreshWeather, selectSegment, paintTime, onTimeChanged, slider,
+};

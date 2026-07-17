@@ -127,6 +127,14 @@ class Config(BaseModel):
 
     target: Literal["crash_occurred", "crash_count", "max_severity"] = "crash_occurred"
     neg_pos_ratio: float = 5.0
+    # Negatif örnekleme tasarımı:
+    #   random          → negatifler TÜM ağ segmentlerinden + rastgele saatlerden.
+    #                     Segmentler-arası sıralamayı (harita/hotspot/öncelik/backtest)
+    #                     destekler — v2 varsayılanı.
+    #   segment_matched → negatifler pozitif segment+saat dağılımına eşlenir;
+    #                     "hangi segment" sinyalini nötrler, yalnız koşullu
+    #                     ("bu segment ne zaman riskli?") soru için uygundur.
+    neg_sampling: Literal["random", "segment_matched"] = "random"
     max_snap_distance_m: float = 50.0
     random_seed: int = 42
 
@@ -157,13 +165,48 @@ class Config(BaseModel):
         return v
 
 
-def load_config(path: str | Path | None = None) -> Config:
-    """config.yaml'ı okuyup doğrulanmış `Config` döndürür."""
+REGIONS_DIR = REPO_ROOT / "config" / "regions"
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    """İç içe sözlükleri birleştirir (override kazanır); listeler değiştirilir."""
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_config(
+    path: str | Path | None = None, region: str | None = None
+) -> Config:
+    """config.yaml'ı (varsa bölge yaml'ıyla birleştirerek) okur ve doğrular.
+
+    Bölge seçimi: `region` parametresi > `ROADRISK_REGION` ortam değişkeni.
+    `config/regions/<region>.yaml` taban config'in ÜZERİNE derin-birleştirilir;
+    böylece bölge değişimi yalnız farklılaşan anahtarları tanımlar.
+    """
+    import os
+
     cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
     if not cfg_path.exists():
         raise FileNotFoundError(f"Konfigürasyon bulunamadı: {cfg_path}")
     with cfg_path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
+
+    region = region or os.environ.get("ROADRISK_REGION")
+    if region:
+        region_path = REGIONS_DIR / f"{region}.yaml"
+        if not region_path.exists():
+            available = sorted(p.stem for p in REGIONS_DIR.glob("*.yaml"))
+            raise FileNotFoundError(
+                f"Bölge yapılandırması yok: {region_path}. Mevcutlar: {available}"
+            )
+        with region_path.open("r", encoding="utf-8") as fh:
+            raw = _deep_merge(raw, yaml.safe_load(fh) or {})
+        logger.info("Bölge yapılandırması uygulandı: %s", region)
     return Config.model_validate(raw)
 
 

@@ -1,0 +1,230 @@
+/* Filo Operasyonları modu: kargo profilli çok-amaçlı rota (zaman+yakıt+kaza+suç, $),
+   maliyet dökümü, kalkış saati taraması. Zaman/yakıt birim fiyatları config'teki
+   açık varsayımlardır; risk terimleri gerçek model/indeks skorlarından gelir. */
+
+"use strict";
+
+(function fleet() {
+  const { API, state, bus, map, el, riskColor, isoNow, toast, jpost } = window.RR;
+
+  const panel = document.getElementById("fleetPanel");
+
+  /* --- sekmeler --- */
+  function setTab(name) {
+    state.fleetTab = name;
+    panel.querySelectorAll(".tab").forEach(t =>
+      t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+    panel.querySelectorAll(".tabpane").forEach(p =>
+      { p.dataset.active = String(p.dataset.tab === name); });
+    if (name === "fsegment") mountSegmentCard();
+    renderPoints();
+  }
+  panel.querySelectorAll(".tab").forEach(t =>
+    t.addEventListener("click", () => setTab(t.dataset.tab)));
+
+  bus.on("segment-tab", () => { if (state.mode === "fleet") setTab("fsegment"); });
+  bus.on("time", () => {
+    if (state.mode === "fleet" && state.routeActive) computeRoute();
+  });
+
+  /* Segment kartı tek DOM'dur (city panelinde yaşar); fleet'te buraya taşınır. */
+  function mountSegmentCard() {
+    const mount = document.getElementById("fsegMount");
+    const card = document.getElementById("segCard");
+    const hint = document.getElementById("segHint");
+    mount.append(hint, card);
+    document.getElementById("fsegHint").hidden = true;
+  }
+
+  /* --- kargo profili --- */
+  document.querySelectorAll("#cargoSel button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.persona = btn.dataset.persona;
+      document.querySelectorAll("#cargoSel button").forEach(b =>
+        b.setAttribute("aria-pressed", String(b === btn)));
+      if (state.routeActive) computeRoute();
+    });
+  });
+
+  /* --- rota noktaları --- */
+  function ptLabel(p) { return p ? `${p[0].toFixed(4)}, ${p[1].toFixed(4)}` : "—"; }
+  function renderPoints() {
+    document.getElementById("origVal").textContent =
+      state.origin ? ptLabel(state.origin) : "— (haritaya tıklayın)";
+    document.getElementById("destVal").textContent = ptLabel(state.dest);
+    const routeTab = state.mode === "fleet" && state.fleetTab === "route";
+    document.getElementById("origVal").classList.toggle("armed", state.armed === "origin" && routeTab);
+    document.getElementById("destVal").classList.toggle("armed", state.armed === "dest" && routeTab);
+    const ready = !!(state.origin && state.dest);
+    document.getElementById("routeGo").disabled = !ready;
+    document.getElementById("departGo").disabled = !ready;
+  }
+  map.on("click", e => {
+    if (!(state.mode === "fleet" && state.fleetTab === "route")) return;
+    const p = [e.latlng.lat, e.latlng.lng];
+    if (state.armed === "origin") { state.origin = p; state.armed = "dest"; }
+    else { state.dest = p; state.armed = "origin"; }
+    renderPoints();
+  });
+
+  function clearRoutes(restore = true) {
+    state.routeLayers.forEach(l => map.removeLayer(l));
+    state.routeLayers = [];
+    if (restore) { state.routeActive = false; if (state.segLayer) window.RR.refreshSegments(); }
+  }
+  document.getElementById("routeReset").addEventListener("click", () => {
+    state.origin = state.dest = null; state.armed = "origin"; clearRoutes();
+    document.getElementById("tradeoff").classList.remove("show");
+    document.getElementById("departChart").hidden = true;
+    renderPoints();
+  });
+  document.getElementById("routeGo").addEventListener("click", computeRoute);
+
+  /* --- rota hesabı (persona ile: en hızlı vs önerilen) --- */
+  async function computeRoute() {
+    if (!(state.origin && state.dest)) return;
+    let res;
+    try {
+      res = await jpost(`${API}/route`, {
+        origin: { lat: state.origin[0], lng: state.origin[1] },
+        dest: { lat: state.dest[0], lng: state.dest[1] },
+        t: isoNow(), persona: state.persona,
+      });
+    } catch (e) { toast("Rota bulunamadı."); return; }
+    clearRoutes(false);
+    state.routeActive = true;
+    if (state.segLayer) state.segLayer.setStyle({ opacity: 0.1 });
+    const rec = res.recommended || res.safest;
+    const P = { pane: "routes" };
+    const recCase = L.polyline(rec.coordinates, { ...P, color: "#05070C", weight: 11, opacity: .9 }).addTo(map);
+    const fastCase = L.polyline(res.fastest.coordinates, { ...P, color: "#05070C", weight: 8, opacity: .9 }).addTo(map);
+    const recL = L.polyline(rec.coordinates, { ...P, color: "#17A673", weight: 6, opacity: 1 }).addTo(map);
+    const fastL = L.polyline(res.fastest.coordinates, { ...P, color: "#4F46E5", weight: 4, opacity: 1, dashArray: "1,7" }).addTo(map);
+    state.routeLayers = [recCase, fastCase, recL, fastL];
+    map.fitBounds(recL.getBounds().extend(fastL.getBounds()), { padding: [60, 60] });
+
+    document.getElementById("fastMin").textContent = res.fastest.time_min.toFixed(1) + " dk";
+    document.getElementById("recMin").textContent = rec.time_min.toFixed(1) + " dk";
+
+    const cc = res.summary.cost_comparison;
+    if (cc) {
+      document.getElementById("crimeCut").textContent =
+        "−" + cc.crime_reduction_pct.toFixed(1) + "% suç maruziyeti";
+      const extra = cc.extra_cost_usd;
+      const crashTxt = cc.crash_reduction_pct >= 0
+        ? `kaza −%${cc.crash_reduction_pct.toFixed(1)}`
+        : `kaza +%${Math.abs(cc.crash_reduction_pct).toFixed(1)}`;
+      document.getElementById("verdictCap").textContent =
+        `${crashTxt} · ek süre ${cc.extra_min.toFixed(1)} dk · ` +
+        `ek maliyet ${extra >= 0 ? "+" : "−"}$${Math.abs(extra).toFixed(2)}`;
+      renderCosts(res.fastest.costs, rec.costs);
+    }
+    document.getElementById("tradeoff").classList.add("show");
+    renderRouteSegs(res.top_risky || []);
+  }
+
+  function renderCosts(fast, rec) {
+    const tbody = document.querySelector("#costTable tbody");
+    tbody.replaceChildren();
+    if (!fast || !rec) return;
+    const rows = [
+      ["Zaman", "time_usd"], ["Yakıt", "fuel_usd"],
+      ["Kaza riski", "crash_usd"], ["Suç riski", "crime_usd"],
+    ];
+    rows.forEach(([label, key]) => {
+      const tr = el("tr");
+      tr.append(el("td", null, label));
+      const tdF = el("td", key === "crime_usd" ? "crime" : null, "$" + fast[key].toFixed(2));
+      const tdR = el("td", key === "crime_usd" ? "crime" : null, "$" + rec[key].toFixed(2));
+      tr.append(tdF, tdR);
+      tbody.appendChild(tr);
+    });
+    const tr = el("tr", "total");
+    tr.append(el("td", null, "Toplam"),
+              el("td", null, "$" + fast.total_usd.toFixed(2)),
+              el("td", null, "$" + rec.total_usd.toFixed(2)));
+    tbody.appendChild(tr);
+  }
+
+  function renderRouteSegs(segs) {
+    const box = document.getElementById("routeSegs");
+    box.replaceChildren();
+    segs.forEach(sg => {
+      const row = el("div", "lrow");
+      const chip = el("div", "chip", String(sg.risk_score));
+      chip.style.background = riskColor(sg.risk_score);
+      const meta = el("div", "meta");
+      meta.append(el("div", "id", sg.segment_id),
+                  el("div", "sub", `${sg.length_m} m · suç ${sg.crime_risk ?? 0}`));
+      row.append(chip, meta);
+      row.addEventListener("click", () => window.RR.selectSegment(sg.segment_id));
+      box.appendChild(row);
+    });
+  }
+
+  /* --- kalkış saati taraması --- */
+  document.getElementById("departGo").addEventListener("click", async () => {
+    if (!(state.origin && state.dest)) return;
+    const btn = document.getElementById("departGo");
+    btn.disabled = true; btn.textContent = "Taranıyor…";
+    let res;
+    try {
+      res = await jpost(`${API}/route/departure_scan`, {
+        origin: { lat: state.origin[0], lng: state.origin[1] },
+        dest: { lat: state.dest[0], lng: state.dest[1] },
+        start_t: isoNow(), window_h: 12, step_h: 1, persona: state.persona,
+      });
+    } catch (e) { toast("Tarama başarısız."); btn.disabled = false; btn.textContent = "12 saati tara"; return; }
+    btn.disabled = false; btn.textContent = "12 saati tara";
+    renderDepart(res);
+  });
+
+  function renderDepart(res) {
+    const wrap = document.getElementById("departChart");
+    const svg = document.getElementById("departSvg");
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const pts = res.points;
+    const vals = pts.map(p => p.total_cost_usd ?? p.risk_exposure);
+    const W = 260, H = 120, pad = 10;
+    const vmin = Math.min(...vals), vmax = Math.max(...vals);
+    const x = i => pad + (i / (pts.length - 1)) * (W - 2 * pad);
+    const y = v => H - 14 - ((v - vmin) / Math.max(vmax - vmin, 1e-9)) * (H - 34);
+    const NS = "http://www.w3.org/2000/svg";
+    const poly = document.createElementNS(NS, "polyline");
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", "var(--accent)");
+    poly.setAttribute("stroke-width", "2");
+    poly.setAttribute("points", vals.map((v, i) => `${x(i)},${y(v)}`).join(" "));
+    svg.appendChild(poly);
+    const bestI = vals.indexOf(Math.min(...vals));
+    pts.forEach((p, i) => {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", x(i)); c.setAttribute("cy", y(vals[i]));
+      c.setAttribute("r", i === bestI ? "5" : "2.6");
+      c.setAttribute("fill", i === bestI ? "#17A673" : "var(--accent)");
+      svg.appendChild(c);
+      const t = document.createElementNS(NS, "text");
+      t.setAttribute("x", x(i)); t.setAttribute("y", H - 2);
+      t.setAttribute("text-anchor", "middle");
+      t.setAttribute("font-size", "7"); t.setAttribute("fill", "#647089");
+      t.setAttribute("font-family", "IBM Plex Mono, monospace");
+      t.textContent = String(new Date(p.t).getUTCHours()).padStart(2, "0");
+      svg.appendChild(t);
+    });
+    const best = res.best_departure;
+    const first = pts[0];
+    const firstV = vals[0], bestV = vals[bestI];
+    const savePct = firstV > 0 ? (100 * (firstV - bestV) / firstV) : 0;
+    const hh = t => String(new Date(t).getUTCHours()).padStart(2, "0") + ":00";
+    document.getElementById("bestSlot").replaceChildren();
+    const slot = document.getElementById("bestSlot");
+    slot.append(el("span", null, "En iyi kalkış: "));
+    slot.append(el("b", null, hh(best.t) + " UTC"));
+    slot.append(el("span", null,
+      ` — ${hh(first.t)} yerine kalkmak toplam maliyeti %${savePct.toFixed(1)} azaltır ` +
+      `(${best.mode === "forecast" ? "tahmin havası" : "replay"}).`));
+    wrap.hidden = false;
+  }
+
+  window.RR.fleet = { setTab, computeRoute, renderPoints, clearRoutes };
+})();

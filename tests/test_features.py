@@ -150,9 +150,37 @@ def test_negative_sampling_no_overlap_and_ratio() -> None:
         }
     )
     rng = np.random.default_rng(0)
-    neg = build_table._sample_negatives(positives, cfg, rng)
+    all_ids = np.array(["A_B_0", "C_D_0", "E_F_0", "G_H_0", "I_J_0"])
+    neg = build_table._sample_negatives(positives, cfg, rng, all_segment_ids=all_ids)
     pos_keys = set(zip(positives["segment_id"], positives["timestamp_utc"], strict=True))
     neg_keys = set(zip(neg["segment_id"], neg["timestamp_utc"], strict=True))
     assert pos_keys.isdisjoint(neg_keys)  # negatif asla pozitifle çakışmaz
     assert (neg["crash_occurred"] == 0).all()
     assert len(neg) == 9  # 3 * neg_pos_ratio(3)
+    if cfg.neg_sampling == "random":
+        # random modda negatifler pozitif-dışı segmentlere de gidebilir.
+        assert set(neg["segment_id"]) <= set(all_ids)
+
+
+def test_negative_sampling_segment_matched_modu() -> None:
+    from roadrisk.config import load_config
+
+    cfg = load_config().model_copy(
+        update={"neg_pos_ratio": 3.0, "neg_sampling": "segment_matched"}
+    )
+    positives = pd.DataFrame(
+        {
+            "segment_id": ["A_B_0", "C_D_0"],
+            "timestamp_utc": pd.to_datetime(
+                ["2022-06-01 08:00", "2022-06-02 17:00"], utc=True
+            ),
+            "crash_count": [1, 1],
+            "crash_occurred": [1, 1],
+        }
+    )
+    neg = build_table._sample_negatives(positives, cfg, np.random.default_rng(0))
+    # Eşlenmiş mod: negatif segmentleri pozitif segment kümesinden gelir.
+    assert set(neg["segment_id"]) <= set(positives["segment_id"])
+    # Saat-of-day dağılımı pozitiflerinkiyle sınırlı (8 veya 17).
+    hours = pd.DatetimeIndex(neg["timestamp_utc"]).hour
+    assert set(hours) <= {8, 17}

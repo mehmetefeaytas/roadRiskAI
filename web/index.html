@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RoadRisk AI — San Francisco Kaza Riski Konsolu</title>
+  <title>RoadRisk AI — San Francisco Yol Güvenliği Konsolu</title>
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -25,6 +25,8 @@
       --r-mid: #E6A700;
       --r-high: #F2662B;
       --r-crit: #DC2743;
+      --crime: #8B5CF6;          /* mor — suç katmanı (kaza rampasından ayrık) */
+      --crime-deep: #5B21B6;
       --safe: #17A673;
       --fast: #4F46E5;
       --radius: 12px;
@@ -36,13 +38,12 @@
     html, body { height: 100%; margin: 0; }
     body { font-family: var(--sans); background: var(--bg); color: var(--ink); overflow: hidden; }
     #map { position: absolute; inset: 0; z-index: 1; background: var(--bg); }
-
     .leaflet-control-attribution { font-family: var(--mono); font-size: 10px; }
 
     /* ---- Üst şerit ---- */
     .topbar {
       position: absolute; top: 0; left: 0; right: 0; z-index: 500;
-      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
       padding: 12px 16px;
       background: linear-gradient(180deg, #EEF1F6 30%, #EEF1F6cc 75%, transparent);
       pointer-events: none;
@@ -53,6 +54,20 @@
     .brand .mark b { color: var(--accent); }
     .brand .sub { font-family: var(--mono); font-size: 10.5px; color: var(--ink-dim);
       text-transform: uppercase; letter-spacing: 0.06em; }
+    .spacer { flex: 1; }
+
+    .card { background: var(--surface); border: 1px solid var(--line);
+      border-radius: 10px; box-shadow: var(--shadow); }
+
+    /* Mod anahtarı — ürünün iki yüzü */
+    .mode { display: inline-flex; padding: 3px; gap: 2px; }
+    .mode button { border: none; background: none; cursor: pointer; padding: 8px 14px;
+      border-radius: 7px; font-family: var(--sans); font-weight: 700; font-size: 13px;
+      color: var(--ink-dim); display: flex; align-items: center; gap: 7px; }
+    .mode button .ic { font-size: 14px; }
+    .mode button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+
+    /* Zaman modu rozeti (replay | tahmin) */
     .badge {
       font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em;
       color: #9a7400; border: 1px solid #E6A70055; background: #E6A7001a;
@@ -61,41 +76,47 @@
     }
     .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
       background: var(--r-mid); animation: pulse 1.8s ease-in-out infinite; }
+    .badge.forecast { color: #1D4ED8; border-color: #1D4ED855; background: #1D4ED814; }
+    .badge.forecast::before { background: #1D4ED8; }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
-    .spacer { flex: 1; }
 
-    .card { background: var(--surface); border: 1px solid var(--line);
-      border-radius: 10px; box-shadow: var(--shadow); }
-
-    /* Model seçici */
     .seg { display: inline-flex; padding: 3px; gap: 2px; }
     .seg button { border: none; background: none; cursor: pointer; padding: 6px 11px;
       border-radius: 7px; font-family: var(--sans); font-weight: 600; font-size: 12.5px;
       color: var(--ink-dim); }
     .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 
-    /* Hava rozeti */
+    /* Suç katmanı anahtarı */
+    .layerbtn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px;
+      cursor: pointer; font-family: var(--sans); font-weight: 600; font-size: 12.5px;
+      color: var(--ink-dim); border: 1px solid var(--line); background: var(--surface);
+      border-radius: 10px; box-shadow: var(--shadow); }
+    .layerbtn .sw { width: 10px; height: 10px; border-radius: 3px;
+      background: linear-gradient(135deg, var(--crime), var(--crime-deep)); opacity: .35; }
+    .layerbtn[aria-pressed="true"] { color: var(--crime-deep); border-color: var(--crime); }
+    .layerbtn[aria-pressed="true"] .sw { opacity: 1; }
+
     .wx { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
       font-family: var(--mono); font-size: 12px; color: var(--ink); }
-    .wx .k { color: var(--ink-dim); }
     .wx .ico { font-size: 15px; }
 
-    /* Lejant */
     .legend { display: flex; align-items: center; gap: 9px; padding: 8px 12px; }
     .legend .label { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
       text-transform: uppercase; }
-    .legend .ramp { width: 120px; height: 8px; border-radius: 4px;
+    .legend .ramp { width: 96px; height: 8px; border-radius: 4px;
       background: linear-gradient(90deg, var(--r-low), var(--r-mid), var(--r-high), var(--r-crit)); }
+    .legend .ramp.crime { background: linear-gradient(90deg, #EDE9FE, var(--crime), var(--crime-deep)); }
     .legend .ends { font-family: var(--mono); font-size: 10px; color: var(--ink-dim); }
 
     /* ---- Sağ panel ---- */
     .panel { position: absolute; top: 66px; right: 14px; z-index: 500;
-      width: 356px; max-width: calc(100vw - 28px); max-height: calc(100vh - 170px);
-      display: flex; flex-direction: column; overflow: hidden;
+      width: 372px; max-width: calc(100vw - 28px); max-height: calc(100vh - 170px);
+      display: none; flex-direction: column; overflow: hidden;
       background: var(--surface); border: 1px solid var(--line);
       border-radius: var(--radius); box-shadow: var(--shadow); }
+    .panel[data-active="true"] { display: flex; }
     .tabs { display: flex; border-bottom: 1px solid var(--line); }
-    .tab { flex: 1; padding: 11px 8px; background: none; border: none; cursor: pointer;
+    .tab { flex: 1; padding: 11px 6px; background: none; border: none; cursor: pointer;
       color: var(--ink-dim); font-family: var(--sans); font-weight: 600; font-size: 12.5px; }
     .tab[aria-selected="true"] { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
     .tabpane { padding: 15px; display: none; overflow-y: auto; }
@@ -104,17 +125,22 @@
     .hint { color: var(--ink-dim); font-size: 13px; line-height: 1.5; }
     .hint kbd { font-family: var(--mono); font-size: 11px; background: var(--surface-2);
       border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; color: var(--ink); }
+    .cap { font-size: 11px; color: var(--ink-dim); text-transform: uppercase;
+      letter-spacing: .06em; margin: 12px 0 6px; }
+    .note { font-size: 11px; color: var(--ink-dim); line-height: 1.45; margin-top: 8px; }
 
     /* Risk göstergesi */
     .gauge { display: flex; align-items: center; gap: 13px; margin-bottom: 4px; }
     .gauge .num { font-family: var(--mono); font-weight: 600; font-size: 38px; line-height: 1; }
-    .gauge .of { color: var(--ink-dim); font-family: var(--mono); font-size: 13px; }
+    .gauge .band { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); }
     .gauge .meta { font-size: 12px; color: var(--ink-dim); }
     .gauge .meta .sid { font-family: var(--mono); color: var(--ink); word-break: break-all; font-size: 11px; }
+    .crimeline { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px;
+      font-size: 12px; color: var(--ink-dim); }
+    .crimeline .cv { font-family: var(--mono); font-weight: 600; color: var(--crime-deep); }
     .summary { font-size: 13.5px; line-height: 1.5; border-left: 3px solid var(--accent);
       padding: 5px 0 5px 11px; margin: 11px 0; }
 
-    /* SHAP faktör çubukları */
     .factors { display: flex; flex-direction: column; gap: 11px; }
     .factor .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
     .factor .fname { font-size: 13px; font-weight: 500; }
@@ -125,8 +151,6 @@
     .factor.down .fill { background: linear-gradient(90deg, var(--r-low), #0E7A54); }
     .factor .ftext { font-size: 11.5px; color: var(--ink-dim); margin-top: 3px; }
 
-    /* Detay ızgarası */
-    .detail { margin-top: 14px; }
     .detail h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
       color: var(--ink-dim); margin: 12px 0 6px; }
     .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
@@ -134,13 +158,49 @@
       border-bottom: 1px dashed var(--line); padding-bottom: 3px; }
     .kv .item .v { font-family: var(--mono); color: var(--ink); }
 
-    /* Sparkline */
     .spark { margin-top: 12px; }
-    .spark .cap { font-size: 11px; color: var(--ink-dim); text-transform: uppercase;
-      letter-spacing: .06em; margin-bottom: 5px; }
     .spark svg { width: 100%; height: 54px; display: block; }
 
-    /* Rota */
+    /* Öncelik listesi (City) */
+    .rows { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+    .lrow { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px;
+      cursor: pointer; border: 1px solid transparent; }
+    .lrow:hover { background: var(--surface-2); border-color: var(--line); }
+    .lrow .chip { font-family: var(--mono); font-size: 12px; font-weight: 600; color: #fff;
+      border-radius: 6px; padding: 3px 7px; min-width: 34px; text-align: center; flex: none; }
+    .lrow .meta { flex: 1; min-width: 0; }
+    .lrow .meta .id { font-family: var(--mono); font-size: 11px; color: var(--ink);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lrow .meta .sub { font-size: 11px; color: var(--ink-dim);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pill { font-family: var(--mono); font-size: 9.5px; padding: 2px 7px; border-radius: 999px;
+      text-transform: uppercase; letter-spacing: .04em; flex: none; }
+    .pill.emerging { background: #FEF3C7; color: #92400E; border: 1px solid #F5D982; }
+    .pill.rule { background: #E0E7FF; color: #3730A3; }
+    .pill.crime { background: #EDE9FE; color: var(--crime-deep); }
+
+    /* Müdahale kartları */
+    .ivrow { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
+      margin-top: 7px; background: var(--surface-2); }
+    .ivrow .t { font-size: 12.5px; font-weight: 600; display: flex; gap: 7px; align-items: center; }
+    .ivrow .a { font-size: 11.5px; color: var(--ink-dim); margin-top: 3px; line-height: 1.45; }
+
+    /* Backtest */
+    .btable { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+    .btable th, .btable td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: right; }
+    .btable th:first-child, .btable td:first-child { text-align: left; }
+    .btable th { font-family: var(--mono); font-size: 10px; text-transform: uppercase;
+      color: var(--ink-dim); letter-spacing: .04em; }
+    .btable td.model { font-family: var(--mono); color: var(--accent); font-weight: 600; }
+    .btable td.hot { font-family: var(--mono); color: var(--ink-dim); }
+    .bigstat { margin-top: 12px; padding: 12px; border-radius: 8px; text-align: center;
+      background: #FEF3C7aa; border: 1px solid #F5D982; }
+    .bigstat .n { font-family: var(--mono); font-size: 24px; font-weight: 600; color: #92400E; }
+    .bigstat .c { font-size: 11.5px; color: var(--ink-dim); margin-top: 2px; }
+    .chart { margin-top: 12px; }
+    .chart svg { width: 100%; height: 110px; display: block; }
+
+    /* Rota (Fleet) */
     .field { margin-bottom: 10px; }
     .field label { display: block; font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
       text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
@@ -155,36 +215,49 @@
     button.action.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.action:disabled { opacity: .5; cursor: not-allowed; }
 
+    /* Kargo profili */
+    .cargo { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+    .cargo button { padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--surface-2); cursor: pointer; font-family: var(--sans); font-size: 11.5px;
+      font-weight: 600; color: var(--ink-dim); line-height: 1.3; }
+    .cargo button small { display: block; font-family: var(--mono); font-size: 9px; font-weight: 400; }
+    .cargo button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+
     .tradeoff { display: none; margin-top: 6px; }
     .tradeoff.show { display: block; }
-    .legrow { display: flex; justify-content: space-between; align-items: center; padding: 9px 0;
+    .legrow { display: flex; justify-content: space-between; align-items: center; padding: 8px 0;
       border-bottom: 1px solid var(--line); }
     .legrow .lead { display: flex; align-items: center; gap: 9px; font-size: 13px; }
     .legrow .dot { width: 13px; height: 3px; border-radius: 2px; }
-    .legrow .dot.fast { background: var(--fast); } .legrow .dot.safe { background: var(--safe); }
-    .legrow .t { font-family: var(--mono); font-size: 14px; }
+    .legrow .dot.fast { background: var(--fast); }
+    .legrow .dot.rec { background: var(--safe); }
+    .legrow .t { font-family: var(--mono); font-size: 13px; }
     .verdict { margin-top: 11px; padding: 11px; border-radius: 8px; text-align: center;
       background: #17A6731a; border: 1px solid #17A67333; }
-    .verdict .big { font-family: var(--mono); font-size: 23px; font-weight: 600; color: var(--safe); }
-    .verdict .cap { font-size: 12px; color: var(--ink-dim); margin-top: 2px; }
+    .verdict .big { font-family: var(--mono); font-size: 21px; font-weight: 600; color: var(--safe); }
+    .verdict .capv { font-size: 12px; color: var(--ink-dim); margin-top: 2px; }
 
-    /* Liste (hotspot + rota dökümü) */
-    .rows { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
-    .lrow { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px;
-      cursor: pointer; border: 1px solid transparent; }
-    .lrow:hover { background: var(--surface-2); border-color: var(--line); }
-    .lrow .chip { font-family: var(--mono); font-size: 12px; font-weight: 600; color: #fff;
-      border-radius: 6px; padding: 3px 7px; min-width: 34px; text-align: center; }
-    .lrow .meta { flex: 1; min-width: 0; }
-    .lrow .meta .id { font-family: var(--mono); font-size: 11px; color: var(--ink);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .lrow .meta .sub { font-size: 11px; color: var(--ink-dim); }
+    /* Maliyet dökümü */
+    .costs { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 12px; }
+    .costs th, .costs td { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: right; }
+    .costs th:first-child, .costs td:first-child { text-align: left; font-family: var(--sans); }
+    .costs th { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
+      text-transform: uppercase; letter-spacing: .04em; }
+    .costs td { font-family: var(--mono); }
+    .costs tr.total td { font-weight: 700; border-top: 2px solid var(--ink); border-bottom: none; }
+    .costs td.crime { color: var(--crime-deep); }
+
+    /* Kalkış eğrisi */
+    .depart svg { width: 100%; height: 120px; display: block; }
+    .bestslot { margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+      background: var(--accent-soft); border: 1px solid #4F46E540; line-height: 1.5; }
+    .bestslot b { font-family: var(--mono); }
 
     /* Alt zaman şeridi */
-    .timebar { position: absolute; left: 14px; right: 384px; bottom: 14px; z-index: 500;
+    .timebar { position: absolute; left: 14px; right: 400px; bottom: 14px; z-index: 500;
       background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-      padding: 11px 15px; display: flex; align-items: center; gap: 15px; box-shadow: var(--shadow); }
-    @media (max-width: 940px) { .timebar { right: 14px; } .panel { display: none; } }
+      padding: 11px 15px; display: flex; align-items: center; gap: 13px; box-shadow: var(--shadow); }
+    @media (max-width: 980px) { .timebar { right: 14px; } .panel { display: none !important; } }
     .play { width: 40px; height: 40px; flex: none; border-radius: 50%; cursor: pointer;
       border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
       font-size: 15px; display: grid; place-items: center; }
@@ -192,7 +265,7 @@
     .tstack { flex: 1; }
     .tstack .now { font-family: var(--mono); font-size: 15px; }
     .tstack .now .wk { color: var(--accent); }
-    .tstack .cap { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
+    .tstack .capt { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
       text-transform: uppercase; letter-spacing: .06em; }
     input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
       margin-top: 7px; background: var(--surface-2); border-radius: 3px; outline: none;
@@ -201,6 +274,9 @@
       border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 0 0 4px var(--accent-soft); }
     input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: none; border-radius: 50%;
       background: var(--accent); cursor: pointer; }
+    .tmode { font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
+      background: none; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; cursor: pointer; }
+    .tmode[aria-pressed="true"] { color: #1D4ED8; border-color: #1D4ED8; background: #1D4ED80d; }
     .speed { font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
       background: none; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; cursor: pointer; }
 
@@ -209,6 +285,7 @@
       opacity: 0; transition: opacity .3s; pointer-events: none; font-family: var(--mono); }
     .toast.show { opacity: .95; }
 
+    button:focus-visible, .lrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
   </style>
 </head>
@@ -220,42 +297,70 @@
       <span class="mark">Road<b>Risk</b> AI</span>
       <span class="sub">San Francisco</span>
     </div>
-    <span class="badge">Simüle gerçek zamanlı · replay</span>
+    <div class="card mode" id="modeSwitch" role="group" aria-label="Ürün modu">
+      <button data-mode="city" aria-pressed="true"><span class="ic">🏛</span> Şehir Güvenliği</button>
+      <button data-mode="fleet" aria-pressed="false"><span class="ic">🚚</span> Filo Operasyonları</button>
+    </div>
+    <span class="badge" id="modeBadge">Simüle gerçek zamanlı · replay</span>
+    <span class="spacer"></span>
     <div class="card seg" id="modelSeg" role="group" aria-label="Model">
       <button data-model="catboost" aria-pressed="true">CatBoost</button>
       <button data-model="stgnn" aria-pressed="false">STGNN</button>
     </div>
-    <span class="spacer"></span>
+    <button class="layerbtn" id="crimeToggle" aria-pressed="false"
+            title="SFPD kayıtlarının tarihsel yoğunluk indeksi — tahmin modeli değildir">
+      <span class="sw"></span> Suç katmanı
+    </button>
     <div class="card wx" id="wxBadge" title="Seçili anın hava koşulları">
-      <span class="ico">🌡️</span><span class="k">—</span>
+      <span class="ico">🌡️</span><span>—</span>
     </div>
-    <div class="card legend">
-      <span class="label">Risk</span><span class="ends">0</span>
+    <div class="card legend" id="legendRisk">
+      <span class="label">Kaza riski</span><span class="ends">0</span>
       <span class="ramp"></span><span class="ends">100</span>
+    </div>
+    <div class="card legend" id="legendCrime" hidden>
+      <span class="label">Suç (indeks)</span><span class="ends">0</span>
+      <span class="ramp crime"></span><span class="ends">100</span>
     </div>
   </header>
 
-  <aside class="panel">
+  <!-- ==================== ŞEHİR GÜVENLİĞİ ==================== -->
+  <aside class="panel" id="cityPanel" data-active="true">
     <div class="tabs" role="tablist">
-      <button class="tab" role="tab" aria-selected="true" data-tab="segment">Segment</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="route">Rota</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="hotspots">Hotspot</button>
+      <button class="tab" role="tab" aria-selected="true" data-tab="priority">Öncelik</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="segment">Segment</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="backtest">Kanıt</button>
     </div>
 
-    <section class="tabpane" data-tab="segment" data-active="true">
-      <p class="hint" id="segHint">Haritada bir yol segmentine tıklayın: <b>risk skoru</b>,
-        modelin <b>neden</b>ini (SHAP), yol/hava detaylarını ve <b>24 saatlik risk grafiğini</b>
-        göreceksiniz.</p>
+    <section class="tabpane" data-tab="priority" data-active="true">
+      <p class="hint">KSI-ağırlıklı (ölümlü/yaralanmalı öncelikli) <b>ilk 20 segment</b>.
+        <span class="pill emerging">yeni risk</span> = kaza geçmişi olmayan ama modelin
+        yüksek gördüğü segment — klasik hotspot analizi bunu göremez.</p>
+      <div class="rows" id="prioRows"><p class="hint">Yükleniyor…</p></div>
+      <div class="btnrow" style="margin-top:12px">
+        <button class="action" id="briefBtn">Haftalık brifingi aç</button>
+      </div>
+    </section>
+
+    <section class="tabpane" data-tab="segment">
+      <p class="hint" id="segHint">Haritada bir yol segmentine tıklayın: <b>risk skoru ± belirsizlik
+        bandı</b>, modelin <b>neden</b>i (SHAP), önerilen önlemler ve 24 saatlik risk grafiği.</p>
       <div id="segCard" hidden>
         <div class="gauge">
-          <span class="num" id="segScore">—</span><span class="of">/100</span>
+          <span class="num" id="segScore">—</span>
+          <span class="band" id="segBand"></span>
           <span class="meta">
             <div>olasılık: <span id="segProb" style="font-family:var(--mono)">—</span></div>
             <div class="sid" id="segId">—</div>
           </span>
         </div>
+        <div class="crimeline" id="segCrime" hidden>
+          Suç yoğunluğu (tarihsel indeks): <span class="cv" id="segCrimeVal">—</span>/100
+          <span class="pill crime">indeks</span>
+        </div>
         <div class="summary" id="segSummary"></div>
         <div class="factors" id="segFactors"></div>
+        <div id="segInterventions"></div>
         <div class="spark" id="segSpark" hidden>
           <div class="cap">24 saatlik risk (yerel gün)</div>
           <svg viewBox="0 0 240 54" preserveAspectRatio="none" id="sparkSvg"></svg>
@@ -264,9 +369,30 @@
       </div>
     </section>
 
-    <section class="tabpane" data-tab="route">
-      <p class="hint">Başlangıç ve varış için <kbd>haritaya tıklayın</kbd>. Zaman değiştikçe
-        rota o anın riskine göre <b>yeniden hesaplanır</b>.</p>
+    <section class="tabpane" data-tab="backtest">
+      <p class="hint">Rolling-origin backtest: her ay, yalnız o aydan ÖNCEKİ veriyle eğitilen
+        model Top-20 seçer; ayın <b>gerçek kazalarıyla</b> ölçülür ve klasik (reaktif) hotspot
+        yöntemiyle kıyaslanır.</p>
+      <div id="btBody"><p class="hint">Yükleniyor…</p></div>
+    </section>
+  </aside>
+
+  <!-- ==================== FİLO OPERASYONLARI ==================== -->
+  <aside class="panel" id="fleetPanel" data-active="false">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="route">Rota</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="depart">Kalkış saati</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="fsegment">Segment</button>
+    </div>
+
+    <section class="tabpane" data-tab="route" data-active="true">
+      <p class="hint">Başlangıç/varış için <kbd>haritaya tıklayın</kbd>. Rota, kargo profiline göre
+        <b>zaman + yakıt + kaza + suç</b> maliyetini ($) birlikte minimize eder.</p>
+      <div class="cargo" id="cargoSel" role="group" aria-label="Kargo profili">
+        <button data-persona="standard">Standart<small>λ düşük · μ yok</small></button>
+        <button data-persona="high_value" aria-pressed="true">Yüksek değerli<small>suç duyarlı (μ↑)</small></button>
+        <button data-persona="hazmat">Tehlikeli madde<small>kaza duyarlı (λ↑)</small></button>
+      </div>
       <div class="field"><label>Başlangıç</label><div class="val" id="origVal">— (haritaya tıklayın)</div></div>
       <div class="field"><label>Varış</label><div class="val" id="destVal">—</div></div>
       <div class="btnrow">
@@ -275,19 +401,39 @@
       </div>
       <div class="tradeoff" id="tradeoff">
         <div class="legrow"><span class="lead"><span class="dot fast"></span> En hızlı</span><span class="t" id="fastMin">—</span></div>
-        <div class="legrow"><span class="lead"><span class="dot safe"></span> En güvenli</span><span class="t" id="safeMin">—</span></div>
-        <div class="verdict"><div class="big" id="riskCut">—</div>
-          <div class="cap">daha az risk maruziyeti · <span id="extraMin">—</span> ek süre</div></div>
-        <h4 style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-dim);margin:14px 0 2px">
-          Rota üzerindeki en riskli segmentler</h4>
+        <div class="legrow"><span class="lead"><span class="dot rec"></span> Önerilen</span><span class="t" id="recMin">—</span></div>
+        <div class="verdict">
+          <div class="big" id="crimeCut">—</div>
+          <div class="capv" id="verdictCap">—</div>
+        </div>
+        <table class="costs" id="costTable">
+          <thead><tr><th>Maliyet kalemi</th><th>En hızlı</th><th>Önerilen</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="note">Zaman/yakıt birim fiyatları config'te açık <b>varsayımlardır</b>;
+          kaza riski gerçek modelden, suç riski SFPD tarihsel indeksinden gelir.</p>
+        <div class="cap">Rota üzerindeki en riskli segmentler</div>
         <div class="rows" id="routeSegs"></div>
       </div>
     </section>
 
-    <section class="tabpane" data-tab="hotspots">
-      <p class="hint">Seçili andaki <b>en riskli segmentler</b>. Tıklayın → haritada odaklanır
-        ve açıklaması açılır.</p>
-      <div class="rows" id="hotRows"></div>
+    <section class="tabpane" data-tab="depart">
+      <p class="hint">Aynı rota için <b>kalkış saatini tarar</b>: hangi saatte yola çıkmak toplam
+        maliyeti/riski düşürür? Önce Rota sekmesinden iki nokta seçin.</p>
+      <div class="btnrow">
+        <button class="action primary" id="departGo" disabled>12 saati tara</button>
+      </div>
+      <div class="depart" id="departChart" hidden>
+        <div class="cap">Kalkış saatine göre toplam maliyet ($)</div>
+        <svg viewBox="0 0 260 120" preserveAspectRatio="none" id="departSvg"></svg>
+        <div class="bestslot" id="bestSlot"></div>
+      </div>
+    </section>
+
+    <section class="tabpane" data-tab="fsegment">
+      <p class="hint" id="fsegHint">Haritada bir segmente tıklayın — kart Şehir Güvenliği
+        modundakiyle aynı ayrıntıyı gösterir.</p>
+      <div id="fsegMount"></div>
     </section>
   </aside>
 
@@ -296,8 +442,9 @@
     <div class="tstack">
       <div class="now"><span id="nowText">—</span> <span class="wk" id="nowWk"></span></div>
       <input type="range" id="timeSlider" min="0" max="100" value="0" />
-      <div class="cap">Zaman kaydırıcısı — geçmiş veriyi aynı pipeline'dan yeniden oynatır</div>
+      <div class="capt" id="timeCap">Zaman kaydırıcısı — geçmiş veriyi aynı pipeline'dan yeniden oynatır</div>
     </div>
+    <button class="tmode" id="fcToggle" aria-pressed="false" title="Gerçek Open-Meteo tahminiyle önümüzdeki 48 saati skorla">48s tahmin</button>
     <button class="speed" id="speedBtn">6s / adım</button>
   </div>
 
@@ -305,6 +452,9 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="js/common.js"></script>
+  <script src="js/city.js"></script>
+  <script src="js/fleet.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

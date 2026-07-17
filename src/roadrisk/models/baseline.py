@@ -41,8 +41,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+import os
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
-MODELS_DIR = REPO_ROOT / "models"
+# Bölge-değişimi koşuları SF artifact'larını ezmesin diye yönlendirilebilir
+# (örn. ROADRISK_MODELS_DIR=models/la — bkz. config/regions/los_angeles.yaml).
+MODELS_DIR = Path(os.environ.get("ROADRISK_MODELS_DIR", REPO_ROOT / "models"))
 REPORTS_DIR = REPO_ROOT / "reports"
 MODEL_FILE = "catboost_risk.cbm"
 CALIBRATOR_FILE = "calibrator.json"

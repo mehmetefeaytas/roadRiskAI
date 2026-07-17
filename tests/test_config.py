@@ -49,3 +49,35 @@ def test_paths_resolved_creates_dir() -> None:
     cfg = load_config()
     raw = cfg.paths.resolved("raw")
     assert raw.exists() and raw.is_dir()
+
+
+class TestRegionMerge:
+    def test_region_derin_birlestirme(self, tmp_path, monkeypatch) -> None:
+        from roadrisk import config as config_mod
+
+        cfg = config_mod.load_config(region="los_angeles")
+        assert "Los Angeles" in cfg.region_name
+        assert cfg.place is None
+        assert cfg.bbox.north == 34.077
+        # Bölge dosyasında olmayan anahtarlar tabandan gelir.
+        assert cfg.date_start.year == 2021
+        assert cfg.personas  # taban personas korunur
+        # LA suç katmanı dürüstçe kapalı.
+        assert cfg.crime is None
+        # Yollar SF'den ayrık.
+        assert cfg.paths.raw == "data/la/raw"
+
+    def test_env_ile_bolge(self, monkeypatch) -> None:
+        from roadrisk import config as config_mod
+
+        monkeypatch.setenv("ROADRISK_REGION", "san_francisco")
+        cfg = config_mod.load_config()
+        assert "San Francisco" in cfg.region_name
+
+    def test_bilinmeyen_bolge_hatasi(self) -> None:
+        import pytest as _pytest
+
+        from roadrisk import config as config_mod
+
+        with _pytest.raises(FileNotFoundError, match="Mevcutlar"):
+            config_mod.load_config(region="olmayan_sehir")

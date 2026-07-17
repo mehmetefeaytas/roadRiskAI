@@ -203,6 +203,10 @@ if __name__ == "__main__":
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     config = get_config()
+    if config.crime is None:
+        logger.warning("config.crime tanımlı değil (bölge: %s) — suç katmanı atlandı.",
+                       config.region_name)
+        raise SystemExit(0)
     downloaded = download_crime(config)
     crime_gdf = load_crime(config, use_cache=True)
     logger.info("Toplam ağırlıklı olay: %d", len(crime_gdf))

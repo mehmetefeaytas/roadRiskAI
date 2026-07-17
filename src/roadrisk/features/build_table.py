@@ -3,13 +3,16 @@
 Satırlar `(segment_id, saat)` ile anahtarlanır. Pozitifler: en az bir kazanın
 eşleştiği segment-saatler. Negatifler: kazasız segment-saatlerden örneklenir.
 
-Negatif örnekleme tasarımı (dokümante):
-    Segment-saat uzayı çok büyük ve aşırı dengesizdir. Negatifleri, POZİTİF
-    dağılıma göre eşleştirerek örnekliyoruz: her negatif için rastgele bir
-    pozitif satır seçilir, onun `segment_id` ve `günün-saati` alınır, aralıktan
-    rastgele bir tarih atanır. Böylece negatifler pozitiflerle AYNI segment ve
-    aynı saat-dağılımına sahip olur; model "hangi segment" ezberi yerine
-    hava/zaman/tarihsel sinyali öğrenmeye zorlanır. Oran `neg_pos_ratio`.
+Negatif örnekleme tasarımı (dokümante, `cfg.neg_sampling`):
+    * ``random`` (v2 varsayılanı): negatifler TÜM ağ segmentlerinden ve rastgele
+      saatlerden çekilir (klasik case-control). Model segmentler-ARASI risk
+      sıralamasını öğrenir — harita/hotspot/öncelik/backtest bunun üzerine
+      kuruludur. (v0.2'deki eşlenmiş tasarımın tüm-şehir sıralamasında klasik
+      hotspot'a kaybettiği backtest ile gösterildi; bkz. reports/backtest.md.)
+    * ``segment_matched``: her negatif için rastgele bir pozitifin segment'i ve
+      günün-saati alınır; "hangi segment" sinyali bilinçli nötrlenir. Yalnız
+      koşullu ("bu segment ne zaman riskli?") analiz için uygundur.
+    Oran her iki tasarımda `neg_pos_ratio`.
 
 Sızıntı (leakage) güvenliği:
     Tarihsel kaza sayıları bir satırın zaman damgasından KESİNLİKLE ÖNCEKİ
@@ -73,14 +76,26 @@ def _sample_negatives(
     positives: pd.DataFrame,
     cfg: Config,
     rng: np.random.Generator,
+    all_segment_ids: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """Pozitif segment + günün-saati dağılımına göre negatif örnekler.
+    """Negatif (kazasız) segment-saat örnekleri üretir.
+
+    İki tasarım (`cfg.neg_sampling`):
+      * ``random``          — segment TÜM ağdan, zaman aralıktan rastgele.
+        Segmentler-arası sıralamayı destekler (harita/öncelik/backtest);
+        v2 varsayılanı. `all_segment_ids` zorunludur.
+      * ``segment_matched`` — segment + günün-saati pozitif dağılımına eşlenir;
+        "hangi segment" sinyalini bilinçli nötrler (yalnız koşullu analiz için).
 
     Aynı (segment_id, timestamp) bir pozitifle veya başka bir negatifle
     çakışırsa yeniden örneklenir.
     """
     n_neg = int(round(cfg.neg_pos_ratio * len(positives)))
     pos_keys = set(zip(positives["segment_id"], positives["timestamp_utc"], strict=True))
+
+    random_mode = cfg.neg_sampling == "random"
+    if random_mode and all_segment_ids is None:
+        raise ValueError("neg_sampling='random' için all_segment_ids gerekli.")
 
     # Pozitiflerin segment + saat-of-day + yerel tarih aralığı.
     pos_segments = positives["segment_id"].to_numpy()
@@ -95,9 +110,13 @@ def _sample_negatives(
     max_attempts = n_neg * 50
     while len(neg_keys) < n_neg and attempts < max_attempts:
         attempts += 1
-        i = rng.integers(0, len(positives))
-        seg = pos_segments[i]
-        hour = int(pos_hours[i])
+        if random_mode:
+            seg = str(all_segment_ids[int(rng.integers(0, len(all_segment_ids)))])
+            hour = int(rng.integers(0, 24))
+        else:
+            i = rng.integers(0, len(positives))
+            seg = pos_segments[i]
+            hour = int(pos_hours[i])
         day_offset = int(rng.integers(0, total_days))
         ts = start + pd.Timedelta(days=day_offset, hours=hour)
         key = (seg, ts)
@@ -326,7 +345,9 @@ def build_model_table(cfg: Config | None = None) -> pd.DataFrame:
     matched = map_match.match_crashes(cfg)
 
     positives = _positives(matched, cfg)
-    negatives = _sample_negatives(positives, cfg, rng)
+    negatives = _sample_negatives(
+        positives, cfg, rng, all_segment_ids=segments["segment_id"].to_numpy()
+    )
     logger.info(
         "Pozitif: %d, Negatif: %d (oran ~%.1f)",
         len(positives), len(negatives), len(negatives) / max(len(positives), 1),

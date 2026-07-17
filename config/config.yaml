@@ -27,6 +27,11 @@ network_type: "drive"     # osmnx sürülebilir ağ
 # --- Modelleme ---
 target: "crash_occurred"  # crash_occurred | crash_count | max_severity
 neg_pos_ratio: 5.0        # negatif:pozitif örnekleme oranı (dengesizlik tasarımı)
+# Negatif örnekleme: "random" (tüm ağdan — segmentler-arası sıralama için, v2
+# varsayılanı) | "segment_matched" (pozitif segment/saat dağılımına eşlenmiş —
+# yalnız koşullu zaman sinyali için; backtest bu tasarımın tüm-şehir
+# sıralamasında klasik hotspot'a kaybettiğini göstermişti, bkz. reports/backtest.md)
+neg_sampling: "random"
 max_snap_distance_m: 50.0 # kazayı en yakın edge'e bağlarken üst sınır
 random_seed: 42
 

@@ -1,0 +1,9 @@
+# San Francisco bölge profili — taban config.yaml zaten SF olduğundan bu dosya
+# yalnız açık belgeleme içindir (ROADRISK_REGION=san_francisco no-op'tur).
+region_name: "San Francisco, California"
+place: "San Francisco, California, USA"
+bbox:
+  north: 37.833
+  south: 37.703
+  east: -122.348
+  west: -122.527
