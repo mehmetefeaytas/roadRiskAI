@@ -1,0 +1,165 @@
+"""Faz 7: güvenli rota motoru testleri.
+
+İki katman:
+    * Küçük yapay grafla ağırlık/rota mantığı (ağ, model, disk YOK).
+    * Gerçek grafla uçtan uca ``compute_routes`` (yerel graphml + model; ağ YOK).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import networkx as nx
+import pandas as pd
+import pytest
+
+from roadrisk.routing.safe_route import _blend_weight, annotate_risk, compute_routes
+
+
+@dataclass
+class _FakeCfg:
+    lambda_risk: float
+
+
+@dataclass
+class _FakeSvc:
+    """``compute_routes`` için minimal risk servisi taklidi."""
+
+    cfg: _FakeCfg
+    risk_map: dict[str, int]
+
+    def risk_by_segment(self, t: pd.Timestamp) -> dict[str, int]:  # noqa: ARG002
+        return dict(self.risk_map)
+
+
+def _diamond_graph() -> nx.MultiDiGraph:
+    """0→3 arası iki yol: 0-1-3 (hızlı+riskli), 0-2-3 (yavaş+güvenli)."""
+    g = nx.MultiDiGraph(crs="epsg:4326")
+    coords = {
+        0: (-122.40, 37.770),
+        1: (-122.39, 37.780),
+        2: (-122.41, 37.780),
+        3: (-122.40, 37.790),
+    }
+    for n, (x, y) in coords.items():
+        g.add_node(n, x=x, y=y)
+    # Hızlı ama riskli kol.
+    g.add_edge(0, 1, 0, length=1000.0, travel_time=60.0)
+    g.add_edge(1, 3, 0, length=1000.0, travel_time=60.0)
+    # Yavaş ama güvenli kol.
+    g.add_edge(0, 2, 0, length=1000.0, travel_time=90.0)
+    g.add_edge(2, 3, 0, length=1000.0, travel_time=90.0)
+    return g
+
+
+_RISK_MAP = {
+    "0_1_0": 80,
+    "1_3_0": 80,
+    "0_2_0": 5,
+    "2_3_0": 5,
+}
+
+_T = pd.Timestamp("2023-02-15 18:00", tz="UTC")
+
+
+def test_blend_weight_monotonic_in_risk() -> None:
+    """lambda>0 için risk arttıkça harman ağırlığı monoton artar."""
+    lam = 3.0
+    ws = [_blend_weight(60.0, r, lam) for r in (0, 20, 50, 80, 100)]
+    assert all(a < b for a, b in zip(ws, ws[1:], strict=False))
+    # lambda=0 iken risk etkisiz: ağırlık = travel_time.
+    assert _blend_weight(60.0, 100, 0.0) == pytest.approx(60.0)
+
+
+def test_annotate_sets_weights() -> None:
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    annotate_risk(g, svc, _T)
+    d_fast = g[0][1][0]
+    d_safe = g[0][2][0]
+    assert d_fast["risk_score"] == 80
+    assert d_fast["w_fast"] == pytest.approx(60.0)
+    # w_safe = travel_time * (1 + lam*risk/100) = 60 * (1 + 3*0.8) = 204.
+    assert d_fast["w_safe"] == pytest.approx(204.0)
+    # Düşük riskli kol daha az cezalanır.
+    assert d_safe["w_safe"] < d_fast["w_safe"]
+
+
+def test_safest_reduces_risk_exposure() -> None:
+    """En güvenli rotanın risk_exposure'ı en hızlınınkinden küçük olmalı."""
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    routes = compute_routes(svc, g, (37.770, -122.40), (37.790, -122.40), _T)
+    assert routes is not None
+    assert routes["safest"]["risk_exposure"] <= routes["fastest"]["risk_exposure"]
+    # Hızlı rota riskli kolu, güvenli rota güvenli kolu seçmeli.
+    assert routes["fastest"]["risk_exposure"] == pytest.approx(160000.0)
+    assert routes["safest"]["risk_exposure"] == pytest.approx(10000.0)
+    assert routes["summary"]["risk_reduction_pct"] > 0
+    # Güvenli rota daha uzun sürer.
+    assert routes["summary"]["extra_min"] > 0
+
+
+def test_lambda_zero_safest_equals_fastest() -> None:
+    """lambda=0'da w_safe==w_fast → güvenli rota = hızlı rota."""
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    routes = compute_routes(svc, g, (37.770, -122.40), (37.790, -122.40), _T, lam=0.0)
+    assert routes is not None
+    assert routes["safest"]["risk_exposure"] == pytest.approx(
+        routes["fastest"]["risk_exposure"]
+    )
+    assert routes["safest"]["time_min"] == pytest.approx(routes["fastest"]["time_min"])
+    assert routes["summary"]["risk_reduction_pct"] == pytest.approx(0.0)
+
+
+def test_no_path_returns_none() -> None:
+    """Ulaşılamayan hedef için None dönmeli."""
+    g = _diamond_graph()
+    g.add_node(99, x=-122.30, y=37.70)  # bağlantısız düğüm
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    routes = compute_routes(svc, g, (37.770, -122.40), (37.70, -122.30), _T)
+    assert routes is None
+
+
+# --- Gerçek graf + model ile uçtan uca (ağ YOK) -----------------------------
+
+
+@pytest.fixture(scope="module")
+def real_service_and_graph():
+    """Yerel graphml + modeli yükler; yoksa testi atlar."""
+    from roadrisk.config import get_config
+    from roadrisk.data import roads
+    from roadrisk.models.predict import RiskService
+
+    cfg = get_config()
+    graph_path = cfg.paths.resolved("interim") / roads.ROAD_GRAPH_FILE
+    if not graph_path.exists():
+        pytest.skip(f"Yerel graf yok: {graph_path}")
+    try:
+        svc = RiskService.load(cfg)
+    except Exception as exc:  # noqa: BLE001 - model/tablo yoksa testi atla
+        pytest.skip(f"RiskService yüklenemedi: {exc}")
+    graph = roads.load_graph(cfg)
+    return svc, graph
+
+
+def test_compute_routes_real_graph(real_service_and_graph) -> None:
+    svc, graph = real_service_and_graph
+    origin = (37.7749, -122.4194)  # City Hall civarı
+    dest = (37.8083, -122.4156)  # Fisherman's Wharf civarı
+    t = pd.Timestamp("2023-02-15 18:00", tz="UTC")
+
+    routes = compute_routes(svc, graph, origin, dest, t)
+    assert routes is not None
+    for key in ("fastest", "safest"):
+        r = routes[key]
+        assert len(r["coordinates"]) >= 2
+        assert all(len(c) == 2 for c in r["coordinates"])
+        assert r["distance_m"] > 0
+        assert r["time_min"] > 0
+        assert 0 <= r["mean_risk"] <= 100
+        assert r["risk_exposure"] >= 0
+    assert routes["summary"]["risk_reduction_pct"] >= 0
+    # En güvenli rota, riske en az maruz kalan olmalı.
+    assert routes["safest"]["risk_exposure"] <= routes["fastest"]["risk_exposure"]

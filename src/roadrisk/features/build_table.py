@@ -166,7 +166,8 @@ def _add_weather(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
 def _add_road(df: pd.DataFrame, segments: gpd.GeoDataFrame) -> pd.DataFrame:
     """Segment geometri/öznitelik alanlarını segment_id üzerinden ekler."""
     seg = segments.copy()
-    centroids = seg.geometry.centroid
+    # Centroid metrik CRS'de hesaplanır (geographic CRS uyarısını önler), sonra 4326.
+    centroids = seg.geometry.to_crs(3857).centroid.to_crs(4326)
     road_cols = [
         "segment_id", "highway", "length_m", "lanes", "maxspeed_kph",
         "sinuosity", "junction_degree", "oneway",
