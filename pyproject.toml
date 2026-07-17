@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roadrisk"
+version = "0.1.0"
+description = "RoadRisk AI — spatio-temporal accident risk prediction demo (San Francisco)"
+requires-python = ">=3.11,<3.12"
+# Runtime bağımlılıkları requirements.txt içinde pinlenmiştir (tek doğruluk kaynağı).
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/F pyflakes+pycodestyle, I isort, UP pyupgrade, B bugbear, SIM simplify
+select = ["E", "F", "I", "UP", "B", "SIM", "W"]
+ignore = ["E501"]  # satır uzunluğu formatter'a bırakılır
+
+[tool.ruff.lint.isort]
+known-first-party = ["roadrisk"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]

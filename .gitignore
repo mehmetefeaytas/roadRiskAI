@@ -1,0 +1,33 @@
+# Python
+uv.lock
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Ortam / gizli
+.env
+
+# Veri (ham/türetilmiş) — repoda tutulmaz, .gitkeep hariç
+data/raw/*
+!data/raw/.gitkeep
+data/raw/weather/*
+!data/raw/weather/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# MLflow
+mlruns/
+
+# Model ağırlıkları (büyük)
+*.cbm
+*.pt
+*.pth
+
+# OS / editör
+.DS_Store
+.ipynb_checkpoints/

@@ -1,0 +1,83 @@
+# RoadRisk AI
+
+**Mekânsal-zamansal (spatio-temporal) kaza riski tahmin demosu — San Francisco**
+
+Geleneksel yol güvenliği analizi **reaktiftir**: bir noktada kazaların yıllarca birikmesini bekler.
+RoadRisk AI **proaktif** alternatiftir — her ~100 m'lik yol segmenti için, dört sinyali tek bir
+modelde birleştirerek kaza riski skoru üretir, **neden** riskli olduğunu açıklar (Açıklanabilir
+Yapay Zekâ) ve **en güvenli alternatif rotayı** önerir (sadece en hızlıyı değil).
+
+Birleştirilen dört sinyal:
+
+1. **Yol geometrisi** — uzunluk, tip, şerit, hız limiti, virajlılık
+2. **Canlı hava durumu** — yağış, görüş, sıcaklık, rüzgâr
+3. **Geçmiş kaza örüntüleri** — segment bazlı sızıntısız (leakage-safe) geçmiş
+4. **Zaman** — saat, gün, hafta sonu, karanlık, tatil
+
+## Mimari
+
+```mermaid
+flowchart LR
+    A[CCRS Kazalar] --> M[Map-matching]
+    B[OSM Yol Grafı<br/>osmnx] --> M
+    C[Open-Meteo<br/>Hava Arşivi] --> F[Feature Tablosu<br/>segment × saat]
+    M --> F
+    F --> D[CatBoost Baseline]
+    F --> E[STGNN<br/>risk propagasyonu]
+    D --> X[SHAP Açıklama]
+    D --> R[Risk Skoru 0-100]
+    R --> G[Güvenli Rota<br/>NetworkX]
+    R --> API[FastAPI]
+    X --> API
+    G --> API
+    API --> UI[Leaflet Arayüz<br/>zaman kaydırıcısı]
+```
+
+## Gerçek vs Simüle (dürüstlük notu)
+
+Bu bir **demo**dur. Ayrımı net tutuyoruz:
+
+- **GERÇEK** (uydurma yok): Risk modeli gerçek CCRS kaza verisi + gerçek hava arşivi + gerçek OSM
+  grafı üzerinde eğitilir. Tüm metrikler eğitilmiş modellerden gelir. SHAP açıklamaları gerçek model
+  katkılarıdır. Güvenli rota gerçek graf üzerinde hesaplanır.
+- **SİMÜLE** (açıkça etiketli): "Gerçek zamanlı" akış altyapısı (Kafka/Spark/Triton) kurulmaz.
+  Bunun yerine geçmiş veri, aynı pipeline'dan bir **zaman kaydırıcısıyla yeniden oynatılır**. Bu
+  bir mühendislik ölçekleme boşluğudur, yetenek boşluğu değildir.
+
+## Kurulum & Çalıştırma
+
+```bash
+make setup      # Python 3.11 sanal ortam + bağımlılıklar (uv)
+make data       # Faz 1: kaza + yol + hava verisini indir
+make features   # Faz 2: modelleme tablosu
+make train      # Faz 3: CatBoost baseline
+make serve      # Faz 6: API (http://127.0.0.1:8000/docs)
+make web        # Faz 8: arayüz (http://127.0.0.1:5500)
+```
+
+Diğer: `make lint`, `make test`, `make format`, `make clean`, `make help`.
+
+## Bölge değiştirme
+
+`config/config.yaml` içinde `place`, `bbox` ve tarih aralığını güncelleyin — pipeline geri kalanı
+bölgeden bağımsızdır.
+
+## Veri kaynakları & lisanslar
+
+- **Kazalar:** California CCRS — [data.ca.gov](https://data.ca.gov) (loginsiz CSV). Zenginleştirme
+  için Berkeley TIMS/SWITRS ([tims.berkeley.edu](https://tims.berkeley.edu), ücretsiz hesap).
+- **Yollar:** OpenStreetMap, `osmnx` ile — ODbL lisansı. © OpenStreetMap katkıcıları.
+- **Hava:** [Open-Meteo Archive API](https://open-meteo.com) — ücretsiz, anahtar gerektirmez.
+
+## İlerleme (Progress)
+
+- [x] **Faz 0** — İskele (config, Makefile, paket yapısı, testler)
+- [ ] **Faz 1** — Veri ingestion (CCRS + OSM + Open-Meteo)
+- [ ] **Faz 2** — Map-matching & feature engineering
+- [ ] **Faz 3** — CatBoost baseline (PR-AUC, kalibrasyon, spatial-CV)
+- [ ] **Faz 4** — STGNN (Colab, risk propagasyonu)
+- [ ] **Faz 5** — SHAP açıklanabilirlik
+- [ ] **Faz 6** — FastAPI serving
+- [ ] **Faz 7** — Güvenli rota motoru
+- [ ] **Faz 8** — Frontend (Türkçe, Leaflet + replay)
+- [ ] **Faz 9** — Dokümantasyon & demo cilası

@@ -1,0 +1,48 @@
+# RoadRisk AI — merkezi konfigürasyon
+# Bölgeyi değiştirmek için `place` (veya `bbox`) ve tarih aralığını güncellemeniz yeterlidir.
+
+# --- Bölge ---
+region_name: "San Francisco, California"
+# osmnx için birincil sorgu (yer adı). bbox ile de filtrelenir.
+place: "San Francisco, California, USA"
+# Sınırlayıcı kutu (WGS84). [north, south, east, west]
+bbox:
+  north: 37.833
+  south: 37.703
+  east: -122.348
+  west: -122.527
+
+# --- Zaman aralığı ---
+date_start: "2021-01-01"
+date_end: "2023-12-31"
+time_bin: "hour"          # şimdilik yalnızca saatlik desteklenir
+
+# --- Segmentasyon ---
+segment_length_m: 100     # uzun OSM edge'leri ~bu uzunluğa bölünür
+network_type: "drive"     # osmnx sürülebilir ağ
+
+# --- Modelleme ---
+target: "crash_occurred"  # crash_occurred | crash_count | max_severity
+neg_pos_ratio: 5.0        # negatif:pozitif örnekleme oranı (dengesizlik tasarımı)
+max_snap_distance_m: 50.0 # kazayı en yakın edge'e bağlarken üst sınır
+random_seed: 42
+
+# --- Rota motoru ---
+lambda_risk: 3.0          # güvenli rotada risk cezası ağırlığı (0 = en hızlı)
+
+# --- Hava durumu (Open-Meteo archive) saatlik değişkenler ---
+weather_variables:
+  - precipitation
+  - rain
+  - snowfall
+  - temperature_2m
+  - visibility
+  - wind_speed_10m
+  - weather_code
+weather_grid_step_deg: 0.0   # 0 = tek nokta (bbox merkezi); >0 ise grid adımı
+
+# --- Yollar (dizin kökü göreli) ---
+paths:
+  raw: "data/raw"
+  interim: "data/interim"
+  processed: "data/processed"
