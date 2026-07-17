@@ -110,10 +110,10 @@
     thead.append(trh); table.append(thead);
     const tbody = el("tbody");
     const rows = [
-      ["İsabet oranı", m.hit_rate, h.hit_rate, 2],
-      ["Kaza yakalama %", m.crash_capture_pct, h.crash_capture_pct, 1],
-      ["KSI yakalama %", m.ksi_capture_pct, h.ksi_capture_pct, 1],
-      ["Kaldıraç (× rastgele)", m.lift_vs_random, h.lift_vs_random, 1],
+      ["İsabet oranı", m.hit_rate_mean, h.hit_rate_mean, 2],
+      ["Kaza yakalama %", m.crash_capture_pct_pooled, h.crash_capture_pct_pooled, 1],
+      ["KSI yakalama %", m.ksi_capture_pct_pooled, h.ksi_capture_pct_pooled, 1],
+      ["Kaldıraç (× rastgele)", m.lift_vs_random_pooled, h.lift_vs_random_pooled, 0],
     ];
     rows.forEach(([label, mv, hv, d]) => {
       const tr = el("tr");
@@ -126,13 +126,15 @@
     table.append(tbody);
     box.append(table);
 
-    const em = agg.emerging || {};
-    if (em.emerging_hits != null) {
+    if (agg.model_emerging_hits_total != null) {
       const stat = el("div", "bigstat");
-      stat.append(el("div", "n", String(em.emerging_hits)));
+      stat.append(el("div", "n",
+        `${agg.model_emerging_hits_total} / ${agg.model_emerging_segments_total ?? "—"}`));
       stat.append(el("div", "c",
-        "kaza geçmişi OLMAYAN ama modelin önceden işaretlediği segmentte gerçekleşen kaza " +
-        "— klasik yöntemin göremeyeceği (proaktif kanıt)"));
+        "kaza geçmişi OLMAYAN ama modelin Top-N'e aldığı segmentlerden ay içinde " +
+        "kaza yaşayanlar (emerging). Rastgele beklenti: " +
+        `${(agg.model_emerging_expected_hits_random ?? 0).toFixed(1)} — ` +
+        "sayı buna yakınsa proaktiflik iddiası desteklenmez (dürüst gösterge)."));
       box.append(stat);
     }
 

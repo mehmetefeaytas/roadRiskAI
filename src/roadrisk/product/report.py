@@ -39,10 +39,10 @@ def _backtest_rows() -> list[dict] | None:
     if not agg:
         return None
     labels = {
-        "hit_rate": "İsabet oranı (Top-N'de ≥1 kaza)",
-        "crash_capture_pct": "Kaza yakalama %",
-        "ksi_capture_pct": "KSI yakalama %",
-        "lift_vs_random": "Rastgeleye göre kaldıraç",
+        "hit_rate_mean": "İsabet oranı (Top-N'de ≥1 kaza)",
+        "crash_capture_pct_pooled": "Kaza yakalama %",
+        "ksi_capture_pct_pooled": "KSI yakalama %",
+        "lift_vs_random_pooled": "Rastgeleye göre kaldıraç",
     }
     rows = []
     for key, label in labels.items():

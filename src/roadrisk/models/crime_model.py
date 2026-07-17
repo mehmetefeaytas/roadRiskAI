@@ -130,12 +130,15 @@ def _sample_negatives(
     cfg: Config,
     rng: np.random.Generator,
 ) -> pd.DataFrame:
-    """Negatifleri `build_table._sample_negatives` ile örnekler (aynı tasarım).
+    """Negatifleri `build_table._sample_negatives` ile örnekler.
 
-    Negatifler pozitiflerin segment + günün-saati dağılımına eşlenir; oran
+    Suç modeli BİLİNÇLİ olarak segment-eşlenmiş tasarımı kullanır (koşullu
+    "bu segment ne zaman suç-yoğun?" sorusu; indeks kıyası bu tasarım üzerinde
+    raporlandı) — kaza modelinin `random` varsayılanından bağımsızdır. Oran
     `cfg.neg_pos_ratio`. Kolonlar suç hedefine yeniden adlandırılır.
     """
-    neg = build_table._sample_negatives(positives, cfg, rng)
+    matched_cfg = cfg.model_copy(update={"neg_sampling": "segment_matched"})
+    neg = build_table._sample_negatives(positives, matched_cfg, rng)
     return neg.rename(
         columns={"crash_count": "crime_count", "crash_occurred": "crime_occurred"}
     )

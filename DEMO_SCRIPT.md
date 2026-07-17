@@ -1,50 +1,57 @@
-# RoadRisk AI — Demo Anlatımı (3–4 dakika)
+# RoadRisk AI v2 — Demo Anlatımı (3–4 dakika)
 
-> Hazırlık: `make serve` (API, :8000) ve `make web` (arayüz, :5500) çalışıyor olsun.
-> Tarayıcıda `http://127.0.0.1:5500` açık. Model eğitilmiş olmalı (`make train`).
+> Hazırlık: `make serve` + `make web`; tarayıcıda `http://127.0.0.1:5500` (Şehir
+> Güvenliği modunda açılır). Modeller eğitilmiş (`make train train-ksi backtest report`).
 
-## 0. Açılış (20 sn)
-> "Geleneksel yol güvenliği **reaktiftir** — bir noktada kazaların yıllarca
-> birikmesini bekler. RoadRisk AI **proaktif** alternatif: her ~100 m yol segmenti
-> için, dört sinyali (yol geometrisi, canlı hava, geçmiş kazalar, zaman) tek modelde
-> birleştirip gerçek zamanlı risk skoru üretir, **nedenini açıklar** ve **en güvenli
-> rotayı** önerir."
+## 0. Açılış — Şehir Güvenliği (30 sn)
+> "Geleneksel yol güvenliği reaktiftir: kazaların birikmesini bekler. RoadRisk AI
+> proaktif — her 100 m segment için riski skorlar, nedenini söyler, karara çevirir.
+> Tek motor, iki yüz: solda belediye, sağda filo. Sigorta üçüncü müşteri — yalnız API."
 
-- Ekranı göster: San Francisco yol ağı, yeşil→kırmızı **risk ısı haritası** olarak.
-- Sağ üstteki **"Simüle gerçek zamanlı · geçmiş replay"** rozetini işaret et:
-  > "Dürüst olalım: akış altyapısını (Kafka/Spark) kurmadık. Gerçek geçmiş veriyi
-  > aynı analitik pipeline'dan zaman kaydırıcısıyla yeniden oynatıyoruz. Model ve
-  > metrikler tümüyle gerçek."
+- Üst şeritteki **"Simüle gerçek zamanlı · replay"** rozetini göster:
+  > "Dürüstlük: akış altyapısı kurmadık; gerçek geçmiş veri aynı pipeline'dan
+  > yeniden oynuyor. İleri bakmak istersek → **48s tahmin** düğmesi, gerçek
+  > Open-Meteo tahminiyle skorlar; rozet değişir."
 
-## 1. Zaman replay (40 sn)
-- Alt şeritteki **▶ Oynat**'a bas. Harita farklı zaman dilimlerinde yeniden renkleniyor.
-- Hız düğmesiyle (6s/adım → 1g/adım) ilerlemeyi değiştir.
-> "Kaydırıcı 2021–2023 dönemini tarıyor. Her adımda o saatin hava + zaman koşullarıyla
-> risk yeniden hesaplanıyor — sanki canlıymış gibi."
+## 1. Öncelik listesi (45 sn)
+- **Öncelik** sekmesi: KSI-ağırlıklı Top-20.
+  > "Sıralama ölümlü/yaralanmalı kazayı 10×/5× sayan şiddet-ağırlıklı modelden.
+  > Skorun yanında **belirsizlik bandı** — model emin olmadığını söyler
+  > (bantlar eğitime girmemiş dönemde %75 ampirik kapsamla doğrulandı)."
+- Bir **"yeni risk"** rozetli satıra tıkla:
+  > "Bu segmentin kaza geçmişi SIFIR — klasik hotspot analizi bunu hiç göremezdi.
+  > Model geometri + bağlam + komşuluktan şüpheleniyor."
+- Segment kartı: SHAP faktörleri → **"kural" etiketli önlem kartları**:
+  > "Önlemler model çıktısı değil — SHAP'ın işaret ettiği faktör ailesine kural
+  > tablosu eşlemesi. Etiketi arayüzde: 'kural'."
 
-## 2. Segment → NEDEN (Açıklanabilir YZ) (50 sn)
-- Kırmızıya yakın bir segmente **tıkla**. Sağ panelde risk göstergesi + **SHAP faktör
-  çubukları** açılır.
-> "Model %78 dedi — ama asıl değer **neden**: %70 geçmiş kaza yoğunluğu, %16 segment
-> uzunluğu, %13 son 30 gündeki olaylar. Kırmızı çubuk riski artıran, yeşil azaltan
-> faktör. Bu, kara-kutu değil; şehir mühendisinin aksiyon alabileceği bir açıklama."
+## 2. Kanıt sekmesi (40 sn)
+- **Kanıt** (backtest): model vs klasik hotspot tablosu + aylık çubuklar.
+  > "Rolling-origin: her ay yalnız ÖNCEKİ veriyle eğitip ayın gerçek kazalarıyla
+  > ölçtük. Model %44 yakalıyor, klasik sayım %48 — evet, salt 'nerede' sorusunda
+  > klasik yöntem hâlâ birkaç puan önde ve bunu SAKLAMIYORUZ. Modelin farkı:
+  > saat/hava koşuluna tepki, tüm ağı skorlaması ve açıklaması."
+- "Haftalık brifingi aç" → HTML rapor (dürüstlük ekiyle).
 
-## 3. Güvenli rota (60 sn)
-- Üstte **Rota** sekmesine geç. Haritada **başlangıç** ve **varış** için iki nokta tıkla.
-- **Rota bul**'a bas. İki çizgi çıkar: indigo (en hızlı) ve yeşil (en güvenli).
-> "Google Maps sadece en hızlıyı verir. Biz kenar ağırlığına riski katıyoruz:
-> `w = süre × (1 + λ × risk)`. Sonuç: en güvenli rota, X% daha az risk maruziyeti
-> için sadece birkaç saniye/dakika fazladan. Karar vericinin görebileceği bir denge."
+## 3. Filo Operasyonları (60 sn)
+- Mod anahtarı → **Filo Operasyonları**. Suç katmanı (mor) otomatik açılır:
+  > "Filonun sorusu farklı: değerli kargo 'kaza az' diye Tenderloin'den geçmemeli.
+  > Mor katman GERÇEK SFPD kayıtlarının zaman-bantlı yoğunluk indeksi — gece ile
+  > öğlen farklı harita. Tahmin değil, tarihsel indeks; etiketi üstünde."
+- Marina → Mission rota; profil **Yüksek değerli**:
+  > "Rota tek bir doları minimize ediyor: zaman + yakıt + λ·kaza + μ·suç.
+  > Kesikli mavi en hızlı; yeşil önerilen: +0.4 dk ile suç maruziyeti −%11."
+- **Maliyet dökümü** tablosu:
+  > "Kalem kalem: zaman, yakıt, kaza, suç. Birim fiyatlar config'te açık varsayım;
+  > risk terimleri gerçek skorlar."
+- **Kalkış saati** sekmesi → "12 saati tara":
+  > "Aynı güzergâh saate göre taranıyor; yeşil nokta en ucuz kalkış. 48s tahmin
+  > modundaysanız bu eğri gerçek hava TAHMİNİYLE hesaplanır."
 
-## 4. Kapanış — modeller (30 sn)
-> "Altta iki gerçek model var: **CatBoost** baseline (segment-saat, PR-AUC ~0,21,
-> taban orana göre ~1,3× kaldıraç — nadir olay için dürüst bir sonuç) ve **STGNN**
-> (Colab A100'de eğitildi) riskin komşu segmentlere **yayılmasını** modelliyor. Tümü
-> gerçek CCRS + OpenStreetMap + Open-Meteo verisiyle."
-- Bölge değiştirilebilir: `config.yaml`'da bbox + tarih → başka bir ABD şehri.
-
-## Vurgulanacak dürüstlük noktaları
-- Simüle olan: sadece "gerçek zamanlı" akış (replay ile taklit). Etiketli.
-- Gerçek olan: veri, modeller, SHAP açıklamaları, rota — hepsi.
-- Bilinen kısıt: kaza verisi 2023-06'ya kadar tam (CCRS raporlama gecikmesi);
-  `visibility` ERA5 arşivinde yok, modelden çıkarıldı.
+## 4. Kapanış — dürüstlük (25 sn)
+> "Her sayı gerçek modelden; simüle olan replay etiketli, kural-tabanlı olan
+> 'kural' etiketli, varsayım olan config'te. En kritik bulgumuzu da yayınladık:
+> ilk örnekleme tasarımımız şehir sıralamasında çöküyordu — backtest yakaladı,
+> düzelttik, ikisi de commit geçmişinde. Bölge değişimi de kanıtlı: aynı pipeline
+> config değişikliğiyle Los Angeles'ta koştu. Sigorta içinse arayüz yok —
+> `notebooks/90_insurance_api_example.ipynb` 30 satırda portföy skorluyor."

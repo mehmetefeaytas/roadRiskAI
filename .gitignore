@@ -47,3 +47,7 @@ catboost_info/
 _colab_upload/
 /colab-*.png
 /v2-*.png
+
+# Bölge-değişimi verileri (LA) — SF ile aynı kural: veri commit edilmez
+data/la/
+models/la/

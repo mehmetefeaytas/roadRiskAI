@@ -8,57 +8,59 @@
 
 | Metrik | Değer |
 |---|---|
-| PR-AUC (birincil) | 0.2207 |
-| PR-AUC / taban oran (lift) | 1.32× |
-| ROC-AUC | 0.5890 |
-| Partial ROC-AUC (FPR≤0.2) | 0.5327 |
-| Brier skoru | 0.2257 |
-| Taban pozitif oranı | 0.1666 |
-| En iyi eşik (F1) | 0.479 (F1=0.310) |
-| Belirsizlik bandı kapsamı (hedef ~0.90) | 0.889 |
-| Confusion @eşik | TP=477 FP=1770 FN=355 TN=2391 |
+| PR-AUC (birincil) | 0.9721 |
+| PR-AUC / taban oran (lift) | 5.77× |
+| ROC-AUC | 0.9877 |
+| Partial ROC-AUC (FPR≤0.2) | 0.9813 |
+| Brier skoru | 0.0188 |
+| Taban pozitif oranı | 0.1685 |
+| En iyi eşik (F1) | 0.683 (F1=0.945) |
+| Belirsizlik bandı kapsamı (hedef ~0.90) | 0.750 |
+| Confusion @eşik | TP=790 FP=50 FN=42 TN=4056 |
 
 ## Mekânsal çapraz doğrulama (KMeans kümeli GroupKFold)
 
-- PR-AUC: 0.2128 ± 0.0187
+- PR-AUC: 0.7576 ± 0.3542
 
 ## Kalibrasyon eğrisi (test, HAM model olasılıkları)
 
 | Ort. tahmin | Gözlem frekansı | n |
 |---|---|---|
-| 0.195 | 0.400 | 5 |
-| 0.271 | 0.122 | 164 |
-| 0.360 | 0.102 | 845 |
-| 0.456 | 0.159 | 2380 |
-| 0.533 | 0.206 | 1458 |
-| 0.638 | 0.315 | 111 |
-| 0.740 | 0.360 | 25 |
-| 0.826 | 0.400 | 5 |
+| 0.026 | 0.005 | 3720 |
+| 0.139 | 0.041 | 268 |
+| 0.240 | 0.050 | 60 |
+| 0.340 | 0.125 | 24 |
+| 0.445 | 0.100 | 10 |
+| 0.548 | 0.167 | 6 |
+| 0.644 | 0.417 | 12 |
+| 0.749 | 0.143 | 7 |
+| 0.858 | 0.300 | 10 |
+| 0.993 | 0.957 | 821 |
 
 ## Optuna en iyi hiperparametreler
 
-- `depth` = 6
-- `learning_rate` = 0.03507173583792677
-- `l2_leaf_reg` = 9.118618713143888
-- `iterations` = 300
-- `bagging_temperature` = 0.692389268391235
+- `depth` = 7
+- `learning_rate` = 0.020061976414380286
+- `l2_leaf_reg` = 9.266587024653475
+- `iterations` = 400
+- `bagging_temperature` = 0.8070981661063031
 
 ## Öznitelik önemi (top 12)
 
 | Öznitelik | Önem |
 |---|---|
-| day_of_year | 6.81 |
-| hist_crash_count | 6.49 |
-| est_hourly_volume | 5.51 |
-| neigh_crash_count | 5.38 |
-| hour_cos | 5.34 |
-| wind_speed_10m | 4.90 |
-| dow_sin | 4.53 |
-| day_of_week | 4.50 |
-| dow_cos | 3.99 |
-| weather_code | 3.85 |
-| temperature_2m | 3.74 |
-| hour | 3.52 |
+| length_m | 9.05 |
+| est_hourly_volume | 8.89 |
+| highway | 7.22 |
+| maxspeed_kph | 6.63 |
+| hour_cos | 6.55 |
+| dist_school_m | 4.92 |
+| neigh_crash_count | 4.56 |
+| sinuosity | 4.21 |
+| lit | 3.05 |
+| n_nightlife_250m | 2.87 |
+| day_of_year | 2.86 |
+| hour | 2.81 |
 
 ## Dürüstlük notları
 - Metrikler gerçek CCRS verisiyle eğitilmiş gerçek modelden gelir.
