@@ -52,6 +52,17 @@ class BBox(BaseModel):
         return ((self.north + self.south) / 2.0, (self.east + self.west) / 2.0)
 
 
+class ModelConfig(BaseModel):
+    """CatBoost baseline hiperparametreleri ve değerlendirme ayarları."""
+
+    imbalance_method: Literal["balanced", "none", "adasyn"] = "balanced"
+    iterations: int = 600
+    depth: int = 6
+    learning_rate: float = 0.05
+    cv_folds: int = 5
+    temporal_holdout_date: date = date(2023, 7, 1)
+
+
 class Paths(BaseModel):
     raw: str = "data/raw"
     interim: str = "data/interim"
@@ -84,6 +95,8 @@ class Config(BaseModel):
     random_seed: int = 42
 
     lambda_risk: float = 3.0
+
+    model: ModelConfig = Field(default_factory=ModelConfig)
 
     weather_variables: list[str] = Field(default_factory=list)
     weather_grid_step_deg: float = 0.0

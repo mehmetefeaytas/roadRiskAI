@@ -26,10 +26,11 @@ mlruns/
 # osmnx HTTP cache
 cache/
 
-# Model ağırlıkları (büyük)
+# Model ağırlıkları / artifactları (make train ile üretilir)
 *.cbm
 *.pt
 *.pth
+models/
 
 # OS / editör
 .DS_Store

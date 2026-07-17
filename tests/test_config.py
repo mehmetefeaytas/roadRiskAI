@@ -16,7 +16,7 @@ def test_load_config_defaults() -> None:
     assert cfg.region_name
     assert cfg.segment_length_m == 100
     assert cfg.date_start == date(2021, 1, 1)
-    assert cfg.date_end == date(2023, 12, 31)
+    assert cfg.date_end == date(2023, 6, 30)
     assert cfg.target == "crash_occurred"
     assert cfg.neg_pos_ratio > 0
 

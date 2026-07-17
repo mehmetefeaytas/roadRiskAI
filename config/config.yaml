@@ -13,8 +13,11 @@ bbox:
   west: -122.527
 
 # --- Zaman aralığı ---
+# NOT: date_end 2023-06-30 — CCRS SF kaza raporlaması bu tarihe kadar tamdır;
+# 2023-07 kısmi, sonrası eksiktir (raporlama gecikmesi). Eksik dönemden negatif
+# örneklememek için modelleme aralığı tam-veri penceresine daraltıldı.
 date_start: "2021-01-01"
-date_end: "2023-12-31"
+date_end: "2023-06-30"
 time_bin: "hour"          # şimdilik yalnızca saatlik desteklenir
 
 # --- Segmentasyon ---
@@ -29,6 +32,15 @@ random_seed: 42
 
 # --- Rota motoru ---
 lambda_risk: 3.0          # güvenli rotada risk cezası ağırlığı (0 = en hızlı)
+
+# --- Model (CatBoost baseline) ---
+model:
+  imbalance_method: "balanced"   # balanced | none | adasyn (karşılaştırma için)
+  iterations: 600
+  depth: 6
+  learning_rate: 0.05
+  cv_folds: 5                     # mekânsal CV fold sayısı (KMeans kümeleri)
+  temporal_holdout_date: "2023-01-01"  # eğitim 2021-2022, test H1 2023 (tam veri)
 
 # --- Hava durumu (Open-Meteo archive) saatlik değişkenler ---
 weather_variables:

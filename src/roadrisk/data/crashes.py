@@ -269,9 +269,17 @@ def load_crashes(cfg: Config, *, use_cache: bool = True) -> gpd.GeoDataFrame:
         & (out["longitude"] >= bbox.west)
         & (out["longitude"] <= bbox.east)
     )
-    out = out[in_bbox].reset_index(drop=True)
+    out = out[in_bbox]
+
+    # Tarih aralığı filtresi (yerel tarih, date_end dahil). CCRS yıl-CSV'leri tam
+    # yılı içerdiğinden, config aralığı yıl sınırlarından farklıysa burada budanır.
+    local_date = out["crash_dt_local"].dt.date
+    in_range = (local_date >= cfg.date_start) & (local_date <= cfg.date_end)
+    out = out[in_range].reset_index(drop=True)
     n_after = len(out)
-    logger.info("bbox filtresi sonrası satır sayısı: %d (öncesi %d)", n_after, n_before)
+    logger.info(
+        "bbox + tarih filtresi sonrası satır sayısı: %d (öncesi %d)", n_after, n_before
+    )
 
     # hour'u tam sayıya çevir.
     out["hour"] = out["hour"].astype("int64")
