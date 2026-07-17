@@ -176,6 +176,39 @@ def build_st_dataset(cfg: Config | None = None) -> dict:
     }
 
 
+def export_colab_inputs(cfg: Config | None = None) -> list[Path]:
+    """Colab A100 koşusu için KÜÇÜK girdi parquet'lerini yazar (dev tensör değil).
+
+    `notebooks/colab_full.py` bunları Colab'a yükleyip ST veri setini VM'de kurar.
+    Üretilen: segments_stgnn.parquet (seg_lat/lon + statik, geometrisiz),
+    matched_stgnn.parquet (segment_id + crash_dt_utc), weather.parquet.
+    """
+    cfg = cfg or get_config()
+    out = cfg.paths.resolved("processed")
+    segs = predict_mod._load_segments(cfg)
+    cen = segs.geometry.to_crs(3857).centroid.to_crs(4326)
+    cols = ["segment_id", "u", "v", "length_m", "maxspeed_kph", "sinuosity",
+            "junction_degree"]
+    df = segs[cols].copy()
+    df["oneway"] = segs["oneway"].astype(int)
+    df["seg_lat"] = cen.y.to_numpy()
+    df["seg_lon"] = cen.x.to_numpy()
+    p1 = out / "segments_stgnn.parquet"
+    df.to_parquet(p1)
+
+    matched = predict_mod._load_matched(cfg)
+    p2 = out / "matched_stgnn.parquet"
+    matched[["segment_id", "crash_dt_utc"]].to_parquet(p2)
+
+    from roadrisk.data import weather as weather_mod
+
+    p3 = out / "weather.parquet"
+    weather_mod.fetch_weather(cfg).to_parquet(p3)
+
+    logger.info("Colab girdi dosyaları yazıldı: %s", [p.name for p in (p1, p2, p3)])
+    return [p1, p2, p3]
+
+
 def export_for_colab(cfg: Config | None = None) -> Path:
     """ST veri setini Colab'a yüklenecek `.pt` demeti olarak kaydeder."""
     import torch

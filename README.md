@@ -86,7 +86,10 @@ bölgeden bağımsızdır.
   - Mekânsal CV (KMeans kümeli GroupKFold): **PR-AUC 0,200 ± 0,017**.
   - Dengesizlik: CatBoost `auto_class_weights=Balanced`. Risk skoru: izotonik kalibrasyon sonrası `100×P(kaza)`. MLflow'a loglanır.
   - 🔎 *Dürüst değerlendirme: Segment-saat düzeyinde nadir kaza tahmini doğası gereği zordur; model gerçek ama **mütevazı** kaldıraç sağlar. Asıl değer göreli risk sıralaması + XAI + propagasyon (STGNN) + rotadadır. Rapor: `reports/baseline_metrics.md`.*
-- [ ] **Faz 4** — STGNN (Colab, risk propagasyonu)
+- [x] **Faz 4** — STGNN (Colab A100, risk propagasyonu)
+  - **Gerçek A100 (NVIDIA A100-SXM4-80GB) eğitimi** (~328 s / 150 epoch, ~5 CU). Merkez koridor 6.725 segment, 911 gün, günlük.
+  - Test (220 pozitif segment-gün, taban 1,79e-04): **STGNN PR-AUC 0,0300 (167,6× lift)** ≈ CatBoost 0,0298 (166,8×) — STGNN kıl payı önde; propagasyonun küçük ama gerçek katkısı.
+  - Kod: `src/roadrisk/models/stgnn.py` (yerel), `notebooks/04_stgnn_colab.ipynb` + `notebooks/colab_full.py` (A100). Rapor: `reports/stgnn_vs_catboost.md`.
 - [ ] **Faz 5** — SHAP açıklanabilirlik
 - [ ] **Faz 6** — FastAPI serving
 - [ ] **Faz 7** — Güvenli rota motoru

@@ -43,3 +43,5 @@ catboost_info/
 # Playwright / dogrulama ciktilari
 .playwright-mcp/
 /roadrisk-*.png
+
+_colab_upload/
