@@ -13,6 +13,7 @@ import networkx as nx
 import pandas as pd
 import pytest
 
+from roadrisk.routing import cost_model
 from roadrisk.routing.safe_route import _blend_weight, annotate_risk, compute_routes
 
 
@@ -120,6 +121,81 @@ def test_no_path_returns_none() -> None:
     svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
     routes = compute_routes(svc, g, (37.770, -122.40), (37.70, -122.30), _T)
     assert routes is None
+
+
+# --- Persona (genelleştirilmiş USD maliyeti) ---------------------------------
+
+
+@dataclass
+class _FakeCrime:
+    """CrimeIndex taklidi: sabit segment→suç riski."""
+
+    crime_map: dict[str, int]
+
+    def risk_by_segment(self, t: pd.Timestamp) -> dict[str, int]:  # noqa: ARG002
+        return dict(self.crime_map)
+
+
+def _persona(mu: float, lam: float = 0.0) -> cost_model.PersonaParams:
+    return cost_model.PersonaParams(
+        name="test", lambda_crash_usd_per_km=lam, mu_crime_usd_per_km=mu,
+        fuel_l_per_100km=10.0, value_of_time_usd_per_min=0.1,
+        fuel_price_usd_per_l=2.0,
+    )
+
+
+# Hızlı kol suç bölgesinden geçiyor; yavaş kol temiz.
+_CRIME_MAP = {"0_1_0": 95, "1_3_0": 95, "0_2_0": 5, "2_3_0": 5}
+
+
+def test_persona_yuksek_mu_suc_bolgesinden_kacinir() -> None:
+    """μ yüksekken önerilen rota suç koridorundan sapmalı (ana kullanım)."""
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=dict.fromkeys(_RISK_MAP, 0))
+    crime = _FakeCrime(_CRIME_MAP)
+    routes = compute_routes(
+        svc, g, (37.770, -122.40), (37.790, -122.40), _T,
+        crime=crime, persona=_persona(mu=6.0),
+    )
+    assert routes is not None
+    rec = routes["recommended"]
+    # Önerilen rota temiz koldan gitmeli: crime_exposure küçük.
+    assert rec["crime_exposure"] < routes["fastest"]["crime_exposure"]
+    cc = routes["summary"]["cost_comparison"]
+    assert cc["crime_reduction_pct"] > 80
+    assert cc["recommended_total_usd"] >= 0
+    # Maliyet dökümü bileşenleri toplamı total ile tutarlı.
+    costs = rec["costs"]
+    assert costs["total_usd"] == pytest.approx(
+        costs["time_usd"] + costs["fuel_usd"] + costs["crash_usd"] + costs["crime_usd"],
+        abs=0.05,
+    )
+
+
+def test_persona_mu_sifir_onerilen_hizliya_esit() -> None:
+    """λ=μ=0 ve zaman-baskın maliyet → önerilen rota en hızlıyla aynı."""
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    crime = _FakeCrime(_CRIME_MAP)
+    routes = compute_routes(
+        svc, g, (37.770, -122.40), (37.790, -122.40), _T,
+        crime=crime, persona=_persona(mu=0.0, lam=0.0),
+    )
+    assert routes is not None
+    assert routes["recommended"]["time_min"] == pytest.approx(
+        routes["fastest"]["time_min"]
+    )
+
+
+def test_persona_yoksa_v02_yaniti() -> None:
+    """Persona verilmezse yanıt eski şekildedir (geri uyumluluk)."""
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    routes = compute_routes(svc, g, (37.770, -122.40), (37.790, -122.40), _T)
+    assert routes is not None
+    assert "recommended" not in routes
+    assert "cost_comparison" not in routes["summary"]
+    assert routes["fastest"].get("costs") is None
 
 
 # --- Gerçek graf + model ile uçtan uca (ağ YOK) -----------------------------

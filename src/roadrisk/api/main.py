@@ -309,17 +309,33 @@ def hotspots(
 
 @app.post("/route", response_model=schemas.RouteResponse)
 def route(req: schemas.RouteRequest) -> schemas.RouteResponse:
-    """En hızlı ve en güvenli rotayı (t anındaki riske göre) + segment dökümü döner."""
+    """En hızlı + en güvenli (+ persona verilirse USD-maliyetli önerilen) rota.
+
+    `persona` (standard | high_value | hazmat) verilirse yanıt ek olarak
+    `recommended` rotası ve `summary.cost_comparison` ($ kıyası) içerir.
+    """
+    from roadrisk.routing import cost_model
+
     ts = _clamp_time(req.t)
+    persona = None
+    if req.persona is not None:
+        try:
+            persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+        except KeyError as err:
+            raise HTTPException(422, str(err)) from err
     result = safe_route.compute_routes(
         _state["svc"], _state["graph"],
         origin=(req.origin.lat, req.origin.lng),
         dest=(req.dest.lat, req.dest.lng),
         t=ts, lam=req.lam,
+        crime=_state.get("crime"), persona=persona,
     )
     if result is None:
         raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
-    safe_segs = result["safest"].get("segments", [])
-    top_risky = sorted(safe_segs, key=lambda s: s["risk_score"], reverse=True)[:5]
-    result["top_risky"] = top_risky
+    # En riskli segmentler: persona varsa önerilen rotadan, yoksa güvenliden.
+    ref_leg = result.get("recommended") or result["safest"]
+    segs = ref_leg.get("segments", [])
+    result["top_risky"] = sorted(
+        segs, key=lambda s: s["risk_score"], reverse=True
+    )[:5]
     return schemas.RouteResponse(**result)

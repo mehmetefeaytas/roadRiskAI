@@ -48,12 +48,29 @@ class RouteRequest(BaseModel):
     dest: LatLng
     t: datetime
     lam: float | None = Field(default=None, description="Risk cezası ağırlığı (λ)")
+    persona: str | None = Field(
+        default=None,
+        description="Kargo profili (standard | high_value | hazmat). Verilirse "
+        "genelleştirilmiş USD maliyetli 'recommended' rota da döner.",
+    )
 
 
 class RouteSegment(BaseModel):
     segment_id: str
     risk_score: int
+    crime_risk: int = 0  # tarihsel suç indeksi (0-100); bkz. /crime/meta
     length_m: float
+
+
+class RouteCosts(BaseModel):
+    """USD maliyet dökümü. Zaman/yakıt birim fiyatları config'teki açık
+    varsayımlardır (model çıktısı değildir); risk terimleri gerçek skorlardan."""
+
+    time_usd: float
+    fuel_usd: float
+    crash_usd: float
+    crime_usd: float
+    total_usd: float
 
 
 class RouteLeg(BaseModel):
@@ -62,7 +79,23 @@ class RouteLeg(BaseModel):
     time_min: float
     mean_risk: float
     risk_exposure: float
+    mean_crime_risk: float = 0.0
+    crime_exposure: float = 0.0
+    fuel_l: float | None = None
+    costs: RouteCosts | None = None
     segments: list[RouteSegment] = []
+
+
+class CostComparison(BaseModel):
+    """En hızlı vs önerilen (persona) rota $ kıyası."""
+
+    persona: str
+    fastest_total_usd: float
+    recommended_total_usd: float
+    extra_cost_usd: float
+    extra_min: float
+    crash_reduction_pct: float
+    crime_reduction_pct: float
 
 
 class RouteSummary(BaseModel):
@@ -70,13 +103,15 @@ class RouteSummary(BaseModel):
     safest_min: float
     extra_min: float
     risk_reduction_pct: float
+    cost_comparison: CostComparison | None = None
 
 
 class RouteResponse(BaseModel):
     fastest: RouteLeg
     safest: RouteLeg
+    recommended: RouteLeg | None = None  # yalnız persona verildiğinde
     summary: RouteSummary
-    top_risky: list[RouteSegment] = []  # güvenli rotadaki en riskli segmentler
+    top_risky: list[RouteSegment] = []  # güvenli/önerilen rotadaki en riskliler
 
 
 class WeatherResponse(BaseModel):

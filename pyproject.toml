@@ -17,6 +17,8 @@ where = ["src"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+# notebooks/: Colab'a yapıştırılan tek seferlik betikler — lint kapsamı dışı.
+extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
 # E/F pyflakes+pycodestyle, I isort, UP pyupgrade, B bugbear, SIM simplify
