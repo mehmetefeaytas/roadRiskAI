@@ -35,3 +35,6 @@ models/
 # OS / editör
 .DS_Store
 .ipynb_checkpoints/
+
+# CatBoost training logs
+catboost_info/
