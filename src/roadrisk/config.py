@@ -61,6 +61,7 @@ class ModelConfig(BaseModel):
     learning_rate: float = 0.05
     cv_folds: int = 5
     temporal_holdout_date: date = date(2023, 7, 1)
+    optuna_trials: int = 0  # >0 ise Optuna hiperparametre araması yapılır
 
 
 class Paths(BaseModel):

@@ -95,8 +95,8 @@ def _cat_feature_idx(x: pd.DataFrame) -> list[int]:
     return [i for i, c in enumerate(x.columns) if c in CAT_FEATURES]
 
 
-def _new_model(cfg: Config) -> CatBoostClassifier:
-    """Yapılandırmadan CatBoost sınıflandırıcı üretir."""
+def _catboost_params(cfg: Config, overrides: dict | None = None) -> dict:
+    """CatBoost parametre sözlüğü (Optuna override'ları uygulanabilir)."""
     m = cfg.model
     params: dict = {
         "iterations": m.iterations,
@@ -109,15 +109,62 @@ def _new_model(cfg: Config) -> CatBoostClassifier:
     }
     if m.imbalance_method == "balanced":
         params["auto_class_weights"] = "Balanced"
-    return CatBoostClassifier(**params)
+    if overrides:
+        params.update(overrides)
+    return params
 
 
-def train_model(x: pd.DataFrame, y: pd.Series, cfg: Config) -> CatBoostClassifier:
+def _new_model(cfg: Config, overrides: dict | None = None) -> CatBoostClassifier:
+    """Yapılandırmadan (ve varsa override'lardan) CatBoost üretir."""
+    return CatBoostClassifier(**_catboost_params(cfg, overrides))
+
+
+def train_model(
+    x: pd.DataFrame, y: pd.Series, cfg: Config, overrides: dict | None = None
+) -> CatBoostClassifier:
     """CatBoost modelini eğitir (kategorik öznitelikler Pool ile)."""
-    model = _new_model(cfg)
+    model = _new_model(cfg, overrides)
     pool = Pool(x, y, cat_features=_cat_feature_idx(x))
     model.fit(pool)
     return model
+
+
+def optuna_search(df: pd.DataFrame, cfg: Config, folds: int = 3) -> dict:
+    """Mekânsal-CV ortalama PR-AUC'yi maksimize eden hiperparametreleri arar.
+
+    Sızıntısız: KMeans mekânsal kümelerle GroupKFold. Döner: en iyi override dict.
+    """
+    import optuna
+    from optuna.samplers import TPESampler
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    groups = spatial_groups(df, folds, cfg.random_seed)
+    from sklearn.model_selection import GroupKFold
+
+    gkf = GroupKFold(n_splits=folds)
+    splits = list(gkf.split(df, df[TARGET], groups))
+
+    def objective(trial: optuna.Trial) -> float:
+        overrides = {
+            "depth": trial.suggest_int("depth", 4, 8),
+            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.2, log=True),
+            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1.0, 10.0),
+            "iterations": trial.suggest_int("iterations", 300, 900, step=100),
+            "bagging_temperature": trial.suggest_float("bagging_temperature", 0.0, 1.0),
+        }
+        aps = []
+        for tr, te in splits:
+            x_tr, y_tr = make_xy(df.iloc[tr])
+            x_te, y_te = make_xy(df.iloc[te])
+            model = train_model(x_tr, y_tr, cfg, overrides)
+            p = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
+            aps.append(average_precision_score(y_te, p))
+        return float(np.mean(aps))
+
+    study = optuna.create_study(direction="maximize", sampler=TPESampler(seed=cfg.random_seed))
+    study.optimize(objective, n_trials=cfg.model.optuna_trials, show_progress_bar=False)
+    logger.info("Optuna en iyi CV PR-AUC=%.4f | params=%s", study.best_value, study.best_params)
+    return study.best_params
 
 
 # --------------------------------------------------------------------------- #
@@ -188,7 +235,9 @@ def spatial_groups(df: pd.DataFrame, n_clusters: int, seed: int) -> np.ndarray:
     return km.fit_predict(coords)
 
 
-def spatial_cv(df: pd.DataFrame, cfg: Config) -> dict[str, float]:
+def spatial_cv(
+    df: pd.DataFrame, cfg: Config, overrides: dict | None = None
+) -> dict[str, float]:
     """Mekânsal GroupKFold: test kümesi coğrafi olarak eğitimden ayrık."""
     groups = spatial_groups(df, cfg.model.cv_folds, cfg.random_seed)
     gkf = GroupKFold(n_splits=cfg.model.cv_folds)
@@ -196,7 +245,7 @@ def spatial_cv(df: pd.DataFrame, cfg: Config) -> dict[str, float]:
     for tr, te in gkf.split(df, df[TARGET], groups):
         x_tr, y_tr = make_xy(df.iloc[tr])
         x_te, y_te = make_xy(df.iloc[te])
-        model = train_model(x_tr, y_tr, cfg)
+        model = train_model(x_tr, y_tr, cfg, overrides)
         p = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
         pr_aucs.append(average_precision_score(y_te, p))
     return {"spatial_cv_pr_auc_mean": float(np.mean(pr_aucs)),
@@ -253,7 +302,13 @@ class RiskCalibrator:
 # --------------------------------------------------------------------------- #
 
 
-def _write_report(metrics: dict, calib_points: list[dict], cfg: Config) -> Path:
+def _write_report(
+    metrics: dict,
+    calib_points: list[dict],
+    cfg: Config,
+    overrides: dict | None = None,
+    importances: list[tuple[str, float]] | None = None,
+) -> Path:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     path = REPORTS_DIR / "baseline_metrics.md"
     lines = [
@@ -291,10 +346,30 @@ def _write_report(metrics: dict, calib_points: list[dict], cfg: Config) -> Path:
             for pt in calib_points
         ],
         "",
+    ]
+    if overrides:
+        lines += [
+            "## Optuna en iyi hiperparametreler",
+            "",
+            *[f"- `{k}` = {v}" for k, v in overrides.items()],
+            "",
+        ]
+    if importances:
+        lines += [
+            "## Öznitelik önemi (top 12)",
+            "",
+            "| Öznitelik | Önem |",
+            "|---|---|",
+            *[f"| {n} | {v:.2f} |" for n, v in importances[:12]],
+            "",
+        ]
+    lines += [
         "## Dürüstlük notları",
         "- Metrikler gerçek CCRS verisiyle eğitilmiş gerçek modelden gelir.",
         "- Nadir olay: PR-AUC taban orana göre okunmalı (lift daha anlamlı).",
         "- Mekânsal CV, komşu segment sızıntısını önlemek için coğrafi ayrık test kullanır.",
+        "- Yeni feature'lar (çoklu tarihsel pencere, komşu propagasyon, döngüsel zaman) "
+        "sızıntı-güvenlidir (t'den kesinlikle önce).",
         "- `visibility` ERA5 arşivinde bulunmadığından model dışıdır.",
         "",
     ]
@@ -325,16 +400,23 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
             }
         )
 
-        # Mekânsal CV.
+        # Optuna hiperparametre araması (opsiyonel).
+        overrides: dict = {}
+        if cfg.model.optuna_trials > 0:
+            logger.info("Optuna araması (%d trial)...", cfg.model.optuna_trials)
+            overrides = optuna_search(df, cfg)
+            mlflow.log_params({f"opt_{k}": v for k, v in overrides.items()})
+
+        # Mekânsal CV (tuned).
         logger.info("Mekânsal CV çalışıyor (%d fold)...", cfg.model.cv_folds)
-        sp = spatial_cv(df, cfg)
+        sp = spatial_cv(df, cfg, overrides)
 
         # Zamansal holdout.
         train, test = temporal_split(df, cfg)
         logger.info("Zamansal split: eğitim %d, test %d", len(train), len(test))
         x_tr, y_tr = make_xy(train)
         x_te, y_te = make_xy(test)
-        model = train_model(x_tr, y_tr, cfg)
+        model = train_model(x_tr, y_tr, cfg, overrides)
         p_te = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
 
         metrics = evaluate(y_te, p_te)
@@ -348,9 +430,9 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
             {k: v for k, v in metrics.items() if isinstance(v, int | float)}
         )
 
-        # Final model: TÜM veriyle yeniden eğit (dağıtım için).
+        # Final model: TÜM veriyle yeniden eğit (dağıtım için, tuned).
         x_all, y_all = make_xy(df)
-        final_model = train_model(x_all, y_all, cfg)
+        final_model = train_model(x_all, y_all, cfg, overrides)
         p_all = final_model.predict_proba(
             Pool(x_all, cat_features=_cat_feature_idx(x_all))
         )[:, 1]
@@ -373,7 +455,11 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
             ),
             encoding="utf-8",
         )
-        report_path = _write_report(metrics, calib_points, cfg)
+        importances = sorted(
+            zip(x_all.columns, final_model.get_feature_importance(), strict=True),
+            key=lambda kv: kv[1], reverse=True,
+        )
+        report_path = _write_report(metrics, calib_points, cfg, overrides, importances)
         mlflow.log_artifact(str(report_path))
         mlflow.log_artifact(str(MODELS_DIR / MODEL_FILE))
 

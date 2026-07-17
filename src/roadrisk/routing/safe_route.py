@@ -146,15 +146,21 @@ def _summarize_path(
     ağırlıklı ortalama risktir.
     """
     coords: list[list[float]] = []
+    segments: list[dict] = []
     total_len = 0.0
     total_time = 0.0
     risk_exposure = 0.0
     for u, v in zip(path[:-1], path[1:], strict=True):
-        _key, data = _min_edge(graph, u, v, weight)
+        key, data = _min_edge(graph, u, v, weight)
         length = float(data.get("length", 0.0))
+        risk = int(data.get("risk_score", 0))
         total_len += length
         total_time += float(data.get("travel_time", 0.0))
-        risk_exposure += float(data.get("risk_score", 0)) * length
+        risk_exposure += risk * length
+        segments.append(
+            {"segment_id": segment_id(u, v, key), "risk_score": risk,
+             "length_m": round(length, 1)}
+        )
 
         edge_coords = _edge_coords(graph, u, v, data)
         if coords and edge_coords and coords[-1] == edge_coords[0]:
@@ -168,6 +174,7 @@ def _summarize_path(
         "time_min": total_time / 60.0,
         "mean_risk": mean_risk,
         "risk_exposure": risk_exposure,
+        "segments": segments,
     }
 
 

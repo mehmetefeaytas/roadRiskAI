@@ -60,6 +60,60 @@ def test_historical_30d_window() -> None:
     assert out["hist_crash_count"].iloc[0] == 2
 
 
+def test_historical_windows_monotonic_and_safe() -> None:
+    """Pencereler iç içe (7≤30≤90≤365≤all) ve t'den kesinlikle önce."""
+    seg = "A_B_0"
+    matched = _matched(
+        seg,
+        ["2022-06-01", "2022-11-01", "2023-01-15", "2023-02-10", "2023-02-20"],
+    )
+    rows = pd.DataFrame(
+        {"segment_id": [seg], "timestamp_utc": pd.to_datetime(["2023-02-25"], utc=True)}
+    )
+    out = build_table._add_historical(rows.copy(), matched)
+    r = out.iloc[0]
+    assert r["hist_crash_7d"] <= r["hist_crash_30d"] <= r["hist_crash_90d"]
+    assert r["hist_crash_90d"] <= r["hist_crash_365d"] <= r["hist_crash_count"]
+    # 25 Şubat'tan önceki 7 gün (18-25 Şub) → sadece 2023-02-20.
+    assert r["hist_crash_7d"] == 1
+    assert r["hist_crash_count"] == 5  # hepsi geçmişte
+
+
+def test_neighbor_history_leakage_safe() -> None:
+    """Komşu segmentin kazaları yalnızca t'den önce sayılır."""
+    segments = pd.DataFrame(
+        {
+            "segment_id": ["A_B_0", "B_C_0"],  # B düğümünü paylaşır → komşu
+            "u": [1, 2],
+            "v": [2, 3],
+        }
+    )
+    # Kazalar komşu segment B_C_0 üzerinde.
+    matched = _matched("B_C_0", ["2023-01-10", "2023-02-01", "2023-06-01"])
+    rows = pd.DataFrame(
+        {"segment_id": ["A_B_0"], "timestamp_utc": pd.to_datetime(["2023-02-15"], utc=True)}
+    )
+    out = build_table._add_neighbor_history(rows.copy(), segments, matched)
+    r = out.iloc[0]
+    # 15 Şubat'tan önce komşuda 2 kaza (10 Oca + 1 Şub); Haziran sayılmaz.
+    assert r["neigh_crash_count"] == 2
+    # Son 30 gün (16 Oca-15 Şub) → sadece 1 Şubat.
+    assert r["neigh_crash_30d"] == 1
+
+
+def test_cyclic_time_in_range() -> None:
+    from roadrisk.config import load_config
+
+    df = pd.DataFrame(
+        {"timestamp_utc": pd.to_datetime(
+            ["2023-03-15T18:00:00Z", "2023-07-04T02:00:00Z"], utc=True)}
+    )
+    out = build_table._add_temporal(df.copy(), load_config())
+    for c in ["hour_sin", "hour_cos", "dow_sin", "dow_cos", "month_sin", "month_cos"]:
+        assert out[c].between(-1.0, 1.0).all()
+    assert out["day_of_year"].between(1, 366).all()
+
+
 def test_positives_dedup_and_count() -> None:
     seg = "A_B_0"
     matched = pd.DataFrame(

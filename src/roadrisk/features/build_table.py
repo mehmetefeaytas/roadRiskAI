@@ -149,6 +149,19 @@ def _add_temporal(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     years = range(cfg.date_start.year, cfg.date_end.year + 1)
     us_holidays = holidays.US(years=list(years))
     df["is_holiday"] = dates.map(lambda d: d in us_holidays).astype(int)
+
+    # Döngüsel (cyclic) kodlama — saat/gün/ay'ın periyodik yapısı ağaçlara daha
+    # anlamlı gelsin (23:00 ile 00:00 komşu olsun).
+    hour = df["hour"].to_numpy()
+    dow = df["day_of_week"].to_numpy()
+    month = local.dt.month.to_numpy()
+    df["hour_sin"] = np.sin(2 * np.pi * hour / 24)
+    df["hour_cos"] = np.cos(2 * np.pi * hour / 24)
+    df["dow_sin"] = np.sin(2 * np.pi * dow / 7)
+    df["dow_cos"] = np.cos(2 * np.pi * dow / 7)
+    df["month_sin"] = np.sin(2 * np.pi * month / 12)
+    df["month_cos"] = np.cos(2 * np.pi * month / 12)
+    df["day_of_year"] = local.dt.dayofyear.to_numpy()
     return df
 
 
@@ -178,32 +191,100 @@ def _add_road(df: pd.DataFrame, segments: gpd.GeoDataFrame) -> pd.DataFrame:
     return df.merge(seg_feat, on="segment_id", how="left")
 
 
-def _add_historical(df: pd.DataFrame, matched: pd.DataFrame) -> pd.DataFrame:
-    """Sızıntı-güvenli tarihsel kaza sayıları (t'den KESİNLİKLE önce)."""
-    # Segment başına sıralı kaza zaman damgaları.
-    crash_times: dict[str, np.ndarray] = {}
-    for seg, grp in matched.groupby("segment_id"):
-        crash_times[seg] = np.sort(grp["crash_dt_utc"].to_numpy())
+_HIST_WINDOWS = (7, 30, 90, 365)  # gün
 
-    hist_all = np.zeros(len(df), dtype=np.int64)
-    hist_30d = np.zeros(len(df), dtype=np.int64)
-    ts_values = df["timestamp_utc"].to_numpy()
-    seg_values = df["segment_id"].to_numpy()
-    window = np.timedelta64(30, "D")
 
-    for idx in range(len(df)):
-        times = crash_times.get(seg_values[idx])
+def _crash_arrays(matched: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Segment başına sıralı kaza zaman damgaları (int64 ns)."""
+    return {
+        seg: np.sort(grp["crash_dt_utc"].to_numpy())
+        for seg, grp in matched.groupby("segment_id")
+    }
+
+
+def _hist_counts(
+    seg_ids: np.ndarray,
+    ts: np.ndarray,
+    crash_arrays: dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    """Her (segment, t) için t'den KESİNLİKLE önce kaza sayıları.
+
+    Döner: {'all': ..., 7: ..., 30: ..., 90: ..., 365: ...}. Kazası olmayan
+    segmentler anında atlanır (crash_arrays yalnızca kazalı segmentleri içerir).
+    """
+    n = len(seg_ids)
+    out = {"all": np.zeros(n, np.int64)}
+    windows = {w: np.timedelta64(w, "D") for w in _HIST_WINDOWS}
+    for w in _HIST_WINDOWS:
+        out[w] = np.zeros(n, np.int64)
+    for i in range(n):
+        times = crash_arrays.get(seg_ids[i])
         if times is None:
             continue
-        t = ts_values[idx]
-        # t'den KESİNLİKLE önce (searchsorted 'left' → < t).
+        t = ts[i]
         before = np.searchsorted(times, t, side="left")
-        hist_all[idx] = before
-        lower = np.searchsorted(times, t - window, side="left")
-        hist_30d[idx] = before - lower
+        out["all"][i] = before
+        for w, wd in windows.items():
+            out[w][i] = before - np.searchsorted(times, t - wd, side="left")
+    return out
 
-    df["hist_crash_count"] = hist_all
-    df["hist_crash_30d"] = hist_30d
+
+def _add_historical(df: pd.DataFrame, matched: pd.DataFrame) -> pd.DataFrame:
+    """Sızıntı-güvenli çoklu-pencere tarihsel kaza sayıları (t'den önce)."""
+    crash_arrays = _crash_arrays(matched)
+    seg = df["segment_id"].to_numpy()
+    ts = df["timestamp_utc"].to_numpy()
+    counts = _hist_counts(seg, ts, crash_arrays)
+    df["hist_crash_count"] = counts["all"]
+    for w in _HIST_WINDOWS:
+        df[f"hist_crash_{w}d"] = counts[w]
+    return df
+
+
+def _add_neighbor_history(
+    df: pd.DataFrame, segments: gpd.GeoDataFrame, matched: pd.DataFrame
+) -> pd.DataFrame:
+    """Komşu segmentlerin sızıntı-güvenli son kaza sinyali (propagasyon).
+
+    Her (segment, t) için, kavşak komşularının t'den önceki kaza sayıları
+    toplanır (all-time + 30 gün). Bu, mekânsal risk yayılımını CatBoost'a taşır.
+    """
+    from roadrisk.features.adjacency import neighbor_map
+
+    nbrs = neighbor_map(segments)
+    crash_arrays = _crash_arrays(matched)
+    seg = df["segment_id"].to_numpy()
+    ts = df["timestamp_utc"].to_numpy()
+
+    # Satırları komşularına genişlet, tek seferde say, geri topla.
+    exp_seg: list[str] = []
+    exp_ts: list[np.datetime64] = []
+    exp_row: list[int] = []
+    for i in range(len(df)):
+        for nb in nbrs.get(seg[i], ()):
+            if nb in crash_arrays:  # yalnızca kazalı komşular katkı verir
+                exp_seg.append(nb)
+                exp_ts.append(ts[i])
+                exp_row.append(i)
+
+    neigh_all = np.zeros(len(df), np.int64)
+    neigh_30d = np.zeros(len(df), np.int64)
+    if exp_row:
+        c = _hist_counts(np.array(exp_seg), np.array(exp_ts), crash_arrays)
+        rows = np.array(exp_row)
+        np.add.at(neigh_all, rows, c["all"])
+        np.add.at(neigh_30d, rows, c[30])
+    df["neigh_crash_count"] = neigh_all
+    df["neigh_crash_30d"] = neigh_30d
+    return df
+
+
+def _add_interactions(df: pd.DataFrame) -> pd.DataFrame:
+    """Az sayıda anlamlı etkileşim (ıslak+hızlı, karanlık+yağış)."""
+    precip = df.get("precipitation")
+    if precip is not None:
+        df["precip_x_dark"] = precip.fillna(0) * df["is_dark"]
+        df["precip_x_speed"] = precip.fillna(0) * df["maxspeed_kph"].fillna(0)
     return df
 
 
@@ -232,6 +313,8 @@ def build_model_table(cfg: Config | None = None) -> pd.DataFrame:
     table = _add_weather(table, cfg)
     table = _add_road(table, segments)
     table = _add_historical(table, matched)
+    table = _add_neighbor_history(table, segments, matched)
+    table = _add_interactions(table)
 
     # Karıştır (deterministik).
     table = table.sample(frac=1.0, random_state=cfg.random_seed).reset_index(drop=True)

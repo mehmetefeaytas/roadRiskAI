@@ -67,6 +67,8 @@ class RiskService:
         base = build_table._add_weather(base, self.cfg)
         base = build_table._add_road(base, self.segments)
         base = build_table._add_historical(base, self.matched)
+        base = build_table._add_neighbor_history(base, self.segments, self.matched)
+        base = build_table._add_interactions(base)
         return base
 
     def score(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
@@ -84,6 +86,22 @@ class RiskService:
     def score_all(self, t: pd.Timestamp) -> pd.DataFrame:
         """Tüm segmentler için t anındaki risk skorunu döner."""
         return self.score(self.segments["segment_id"].tolist(), t)
+
+    def score_timeline(self, segment_id: str, timestamps: list[pd.Timestamp]) -> list[int]:
+        """Tek segment için birden çok zaman damgasını TEK geçişte skorlar."""
+        base = pd.DataFrame(
+            {"segment_id": segment_id, "timestamp_utc": pd.DatetimeIndex(timestamps)}
+        )
+        base = build_table._add_temporal(base, self.cfg)
+        base = build_table._add_weather(base, self.cfg)
+        base = build_table._add_road(base, self.segments)
+        base = build_table._add_historical(base, self.matched)
+        base = build_table._add_neighbor_history(base, self.segments, self.matched)
+        base = build_table._add_interactions(base)
+        x = baseline.prepare_x(base, self.features)
+        cat_idx = [i for i, c in enumerate(x.columns) if c in baseline.CAT_FEATURES]
+        prob = self.model.predict_proba(Pool(x, cat_features=cat_idx))[:, 1]
+        return [int(v) for v in self.calibrator.risk_score(prob)]
 
     def feature_row(self, segment_id: str, t: pd.Timestamp) -> pd.DataFrame:
         """Tek (segment, zaman) için model girdisini (tek satır) döner — XAI için."""

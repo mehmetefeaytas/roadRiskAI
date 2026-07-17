@@ -47,7 +47,21 @@ FEATURE_LABELS: dict[str, str] = {
     "junction_degree": "kavşak karmaşıklığı",
     "oneway": "tek yön",
     "hist_crash_count": "geçmiş toplam kaza",
+    "hist_crash_7d": "son 7 günde kaza",
     "hist_crash_30d": "son 30 günde kaza",
+    "hist_crash_90d": "son 90 günde kaza",
+    "hist_crash_365d": "son 1 yılda kaza",
+    "neigh_crash_count": "komşu segment geçmiş kaza",
+    "neigh_crash_30d": "komşu segment son 30 gün",
+    "hour_sin": "saat (döngüsel)",
+    "hour_cos": "saat (döngüsel)",
+    "dow_sin": "gün (döngüsel)",
+    "dow_cos": "gün (döngüsel)",
+    "month_sin": "ay (döngüsel)",
+    "month_cos": "ay (döngüsel)",
+    "day_of_year": "yılın günü",
+    "precip_x_dark": "yağış × karanlık",
+    "precip_x_speed": "yağış × hız",
 }
 
 _GUNLER = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
@@ -108,13 +122,26 @@ def _raw_value(v: Any) -> Any:
     return v
 
 
+# Ham değeri kullanıcıya göstermenin anlamsız olduğu türetilmiş öznitelikler
+# (döngüsel kodlama, etkileşim çarpımları) → yalnızca etiket gösterilir.
+_LABEL_ONLY = {
+    "hour_sin", "hour_cos", "dow_sin", "dow_cos", "month_sin", "month_cos",
+    "precip_x_dark", "precip_x_speed",
+}
+
+
 def _value_expr(feature: str, value: Any) -> str:
     """Özellik için değer-ifadesi (değer yoksa yalnızca etiket)."""
     label = FEATURE_LABELS.get(feature, feature)
     if value is None:
         return f"{label} bilinmiyor"
+    if feature in _LABEL_ONLY:
+        return label
     fmt = _FORMATTERS.get(feature)
     if fmt is None:
+        # Ham sayıysa okunur biçimde yuvarla.
+        if isinstance(value, float):
+            return f"{label} {value:.1f}"
         return f"{label} {value}"
     try:
         return fmt(value)

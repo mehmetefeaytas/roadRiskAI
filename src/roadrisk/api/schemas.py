@@ -49,12 +49,19 @@ class RouteRequest(BaseModel):
     lam: float | None = Field(default=None, description="Risk cezası ağırlığı (λ)")
 
 
+class RouteSegment(BaseModel):
+    segment_id: str
+    risk_score: int
+    length_m: float
+
+
 class RouteLeg(BaseModel):
     coordinates: list[list[float]]  # [[lat, lng], ...] (Leaflet sırası)
     distance_m: float
     time_min: float
     mean_risk: float
     risk_exposure: float
+    segments: list[RouteSegment] = []
 
 
 class RouteSummary(BaseModel):
@@ -68,3 +75,24 @@ class RouteResponse(BaseModel):
     fastest: RouteLeg
     safest: RouteLeg
     summary: RouteSummary
+    top_risky: list[RouteSegment] = []  # güvenli rotadaki en riskli segmentler
+
+
+class WeatherResponse(BaseModel):
+    t: datetime
+    precipitation: float | None = None
+    temperature_2m: float | None = None
+    wind_speed_10m: float | None = None
+    weather_code: float | None = None
+
+
+class HotspotItem(BaseModel):
+    segment_id: str
+    risk_score: int
+    lat: float
+    lng: float
+
+
+class TimelinePoint(BaseModel):
+    hour: int
+    risk_score: int

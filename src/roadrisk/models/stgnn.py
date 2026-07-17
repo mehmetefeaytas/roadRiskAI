@@ -34,7 +34,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BUNDLE_FILE = "stgnn_bundle.pt"
 WEIGHTS_FILE = "stgnn_weights.pt"
 
-# Alt-graf: SF merkez koridoru (~1073 segment; "tek koridor" ölçeği, CPU/Colab dostu).
+# Serving/yerel alt-graf: SF merkez koridoru (~1073 segment) — CPU'da hızlı eğitim +
+# API başlangıcında hızlı çıkarım. NOT: A100 benchmark koşusu (colab_full.py) daha büyük
+# 6725-segment kutuyu kullandı; reports/stgnn_vs_catboost.md o koşuyu kaydeder.
 DISTRICT = {"north": 37.798, "south": 37.778, "east": -122.404, "west": -122.424}
 
 # Statik yol öznitelikleri (günden bağımsız).
@@ -318,7 +320,21 @@ def train_local(cfg: Config | None = None, epochs: int = 40, hidden: int = 32) -
 
     cat_pr = _catboost_daily_baseline(data, split)
 
-    torch.save(model.state_dict(), REPO_ROOT / "models" / WEIGHTS_FILE)
+    # Serving için tam checkpoint (çıkarımda birebir yeniden kurulabilsin).
+    (REPO_ROOT / "models").mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "mean": mean.cpu(),
+            "std": std.cpu(),
+            "segment_ids": data["segment_ids"],
+            "feature_names": data["feature_names"],
+            "dates": data["dates"],
+            "hidden": hidden,
+            "district": DISTRICT,
+        },
+        REPO_ROOT / "models" / WEIGHTS_FILE,
+    )
     base_rate = float(y_test.mean())
     n_pos_test = int(y_test.sum())
     _write_comparison(stgnn_pr, cat_pr, base_rate, n_pos_test, x.shape[1], t_steps, cfg)
@@ -351,7 +367,8 @@ def _write_comparison(
     stgnn_pr: float, cat_pr: float, base_rate: float,
     n_pos_test: int, n_nodes: int, t_steps: int, cfg: Config,
 ) -> None:
-    path = REPO_ROOT / "reports" / "stgnn_vs_catboost.md"
+    # NOT: A100 benchmark raporu (stgnn_vs_catboost.md) korunur; yerel koşu ayrı dosyaya.
+    path = REPO_ROOT / "reports" / "stgnn_local.md"
     path.parent.mkdir(parents=True, exist_ok=True)
 
     def lift(v: float) -> str:

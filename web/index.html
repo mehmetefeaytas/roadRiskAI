@@ -13,221 +13,203 @@
 
   <style>
     :root {
-      --void: #0B0E14;
-      --panel: #131826;
-      --panel-2: #1B2233;
-      --line: #26304380;
-      --line-solid: #263043;
-      --ink: #E7ECF6;
-      --ink-dim: #8B98AE;
-      --accent: #7C8CF8;      /* serin indigo — etkileşim kroması */
-      --accent-soft: #7C8CF826;
-      /* risk rampası = veri dili (güvenlik semantiği) */
-      --r-low: #2FBF71;
-      --r-mid: #F5C518;
-      --r-high: #FF7A45;
-      --r-crit: #E5484D;
-      --safe: #2FBF71;
-      --fast: #7C8CF8;
+      --bg: #EEF1F6;
+      --surface: #FFFFFF;
+      --surface-2: #F3F5F9;
+      --line: #E2E7F0;
+      --ink: #1B2233;
+      --ink-dim: #647089;
+      --accent: #4F46E5;         /* indigo — etkileşim kroması */
+      --accent-soft: #4F46E512;
+      --r-low: #17A673;
+      --r-mid: #E6A700;
+      --r-high: #F2662B;
+      --r-crit: #DC2743;
+      --safe: #17A673;
+      --fast: #4F46E5;
       --radius: 12px;
+      --shadow: 0 8px 30px #1b223314;
       --mono: "IBM Plex Mono", ui-monospace, monospace;
       --sans: "Space Grotesk", system-ui, sans-serif;
     }
-
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
-    body {
-      font-family: var(--sans);
-      background: var(--void);
-      color: var(--ink);
-      overflow: hidden;
-    }
-    #map { position: absolute; inset: 0; background: var(--void); z-index: 1; }
+    body { font-family: var(--sans); background: var(--bg); color: var(--ink); overflow: hidden; }
+    #map { position: absolute; inset: 0; z-index: 1; background: var(--bg); }
 
-    /* Leaflet karanlık uyumu */
-    .leaflet-container { background: #0b0e14; }
-    .leaflet-control-attribution {
-      background: #0b0e14cc !important; color: var(--ink-dim) !important;
-      font-family: var(--mono); font-size: 10px;
-    }
-    .leaflet-control-attribution a { color: var(--accent) !important; }
-    .leaflet-bar a { background: var(--panel); color: var(--ink); border-color: var(--line-solid); }
-    .leaflet-bar a:hover { background: var(--panel-2); }
+    .leaflet-control-attribution { font-family: var(--mono); font-size: 10px; }
 
     /* ---- Üst şerit ---- */
     .topbar {
       position: absolute; top: 0; left: 0; right: 0; z-index: 500;
-      display: flex; align-items: center; gap: 18px;
-      padding: 14px 18px;
-      background: linear-gradient(180deg, #0B0E14 0%, #0B0E14cc 70%, transparent 100%);
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      padding: 12px 16px;
+      background: linear-gradient(180deg, #EEF1F6 30%, #EEF1F6cc 75%, transparent);
       pointer-events: none;
     }
-    .brand { display: flex; align-items: baseline; gap: 10px; pointer-events: auto; }
-    .brand .mark {
-      font-weight: 700; font-size: 18px; letter-spacing: -0.02em;
-    }
+    .topbar > * { pointer-events: auto; }
+    .brand { display: flex; align-items: baseline; gap: 9px; }
+    .brand .mark { font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
     .brand .mark b { color: var(--accent); }
-    .brand .sub {
-      font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
-      text-transform: uppercase; letter-spacing: 0.08em;
-    }
+    .brand .sub { font-family: var(--mono); font-size: 10.5px; color: var(--ink-dim);
+      text-transform: uppercase; letter-spacing: 0.06em; }
     .badge {
-      pointer-events: auto;
-      font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.06em;
-      color: var(--r-mid); border: 1px solid #F5C51840; background: #F5C5180f;
+      font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em;
+      color: #9a7400; border: 1px solid #E6A70055; background: #E6A7001a;
       padding: 5px 9px; border-radius: 999px; text-transform: uppercase;
       display: inline-flex; align-items: center; gap: 6px;
     }
-    .badge::before {
-      content: ""; width: 6px; height: 6px; border-radius: 50%;
-      background: var(--r-mid); box-shadow: 0 0 8px var(--r-mid);
-      animation: pulse 1.8s ease-in-out infinite;
-    }
-    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--r-mid); animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
     .spacer { flex: 1; }
 
-    /* ---- Lejant ---- */
-    .legend {
-      pointer-events: auto;
-      display: flex; align-items: center; gap: 10px;
-      background: var(--panel); border: 1px solid var(--line-solid);
-      padding: 8px 12px; border-radius: var(--radius);
-    }
-    .legend .label { font-family: var(--mono); font-size: 10px; color: var(--ink-dim); text-transform: uppercase; }
-    .legend .ramp {
-      width: 130px; height: 8px; border-radius: 4px;
-      background: linear-gradient(90deg, var(--r-low), var(--r-mid), var(--r-high), var(--r-crit));
-    }
+    .card { background: var(--surface); border: 1px solid var(--line);
+      border-radius: 10px; box-shadow: var(--shadow); }
+
+    /* Model seçici */
+    .seg { display: inline-flex; padding: 3px; gap: 2px; }
+    .seg button { border: none; background: none; cursor: pointer; padding: 6px 11px;
+      border-radius: 7px; font-family: var(--sans); font-weight: 600; font-size: 12.5px;
+      color: var(--ink-dim); }
+    .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+    /* Hava rozeti */
+    .wx { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+      font-family: var(--mono); font-size: 12px; color: var(--ink); }
+    .wx .k { color: var(--ink-dim); }
+    .wx .ico { font-size: 15px; }
+
+    /* Lejant */
+    .legend { display: flex; align-items: center; gap: 9px; padding: 8px 12px; }
+    .legend .label { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
+      text-transform: uppercase; }
+    .legend .ramp { width: 120px; height: 8px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--r-low), var(--r-mid), var(--r-high), var(--r-crit)); }
     .legend .ends { font-family: var(--mono); font-size: 10px; color: var(--ink-dim); }
 
     /* ---- Sağ panel ---- */
-    .panel {
-      position: absolute; top: 70px; right: 14px; z-index: 500;
-      width: 340px; max-width: calc(100vw - 28px);
-      background: var(--panel); border: 1px solid var(--line-solid);
-      border-radius: var(--radius); overflow: hidden;
-      box-shadow: 0 20px 60px #00000060;
-    }
-    .tabs { display: flex; border-bottom: 1px solid var(--line-solid); }
-    .tab {
-      flex: 1; padding: 12px; background: none; border: none; cursor: pointer;
-      color: var(--ink-dim); font-family: var(--sans); font-weight: 600; font-size: 13px;
-      letter-spacing: 0.01em; transition: color .15s, background .15s;
-    }
-    .tab[aria-selected="true"] { color: var(--ink); background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
-    .tab:hover { color: var(--ink); }
-    .tabpane { padding: 16px; display: none; }
+    .panel { position: absolute; top: 66px; right: 14px; z-index: 500;
+      width: 356px; max-width: calc(100vw - 28px); max-height: calc(100vh - 170px);
+      display: flex; flex-direction: column; overflow: hidden;
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); box-shadow: var(--shadow); }
+    .tabs { display: flex; border-bottom: 1px solid var(--line); }
+    .tab { flex: 1; padding: 11px 8px; background: none; border: none; cursor: pointer;
+      color: var(--ink-dim); font-family: var(--sans); font-weight: 600; font-size: 12.5px; }
+    .tab[aria-selected="true"] { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+    .tabpane { padding: 15px; display: none; overflow-y: auto; }
     .tabpane[data-active="true"] { display: block; }
 
     .hint { color: var(--ink-dim); font-size: 13px; line-height: 1.5; }
-    .hint kbd {
-      font-family: var(--mono); font-size: 11px; background: var(--panel-2);
-      border: 1px solid var(--line-solid); border-radius: 5px; padding: 1px 6px; color: var(--ink);
-    }
+    .hint kbd { font-family: var(--mono); font-size: 11px; background: var(--surface-2);
+      border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; color: var(--ink); }
 
     /* Risk göstergesi */
-    .gauge { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
-    .gauge .num { font-family: var(--mono); font-weight: 600; font-size: 40px; line-height: 1; }
+    .gauge { display: flex; align-items: center; gap: 13px; margin-bottom: 4px; }
+    .gauge .num { font-family: var(--mono); font-weight: 600; font-size: 38px; line-height: 1; }
     .gauge .of { color: var(--ink-dim); font-family: var(--mono); font-size: 13px; }
     .gauge .meta { font-size: 12px; color: var(--ink-dim); }
-    .gauge .meta .sid { font-family: var(--mono); color: var(--ink); word-break: break-all; }
+    .gauge .meta .sid { font-family: var(--mono); color: var(--ink); word-break: break-all; font-size: 11px; }
+    .summary { font-size: 13.5px; line-height: 1.5; border-left: 3px solid var(--accent);
+      padding: 5px 0 5px 11px; margin: 11px 0; }
 
-    .summary {
-      font-size: 13.5px; line-height: 1.5; color: var(--ink);
-      border-left: 2px solid var(--accent); padding: 6px 0 6px 12px; margin: 12px 0 16px;
-    }
-
-    /* SHAP faktör çubukları — imza öğe ("neden" ekolayzırı) */
-    .factors { display: flex; flex-direction: column; gap: 12px; }
-    .factor .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+    /* SHAP faktör çubukları */
+    .factors { display: flex; flex-direction: column; gap: 11px; }
+    .factor .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
     .factor .fname { font-size: 13px; font-weight: 500; }
     .factor .fpct { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); }
-    .factor .track { height: 7px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+    .factor .track { height: 7px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
     .factor .fill { height: 100%; width: 0; border-radius: 4px; transition: width .5s cubic-bezier(.2,.8,.2,1); }
     .factor.up .fill { background: linear-gradient(90deg, var(--r-high), var(--r-crit)); }
-    .factor.down .fill { background: linear-gradient(90deg, #2FBF71, #1E9E5A); }
-    .factor .ftext { font-size: 11.5px; color: var(--ink-dim); margin-top: 4px; }
+    .factor.down .fill { background: linear-gradient(90deg, var(--r-low), #0E7A54); }
+    .factor .ftext { font-size: 11.5px; color: var(--ink-dim); margin-top: 3px; }
 
-    /* Rota paneli */
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--ink-dim);
-      text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 5px; }
-    .field .val { font-family: var(--mono); font-size: 13px; color: var(--ink);
-      background: var(--panel-2); border: 1px solid var(--line-solid); border-radius: 8px;
-      padding: 9px 11px; min-height: 38px; display: flex; align-items: center; }
+    /* Detay ızgarası */
+    .detail { margin-top: 14px; }
+    .detail h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--ink-dim); margin: 12px 0 6px; }
+    .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+    .kv .item { display: flex; justify-content: space-between; font-size: 12.5px;
+      border-bottom: 1px dashed var(--line); padding-bottom: 3px; }
+    .kv .item .v { font-family: var(--mono); color: var(--ink); }
+
+    /* Sparkline */
+    .spark { margin-top: 12px; }
+    .spark .cap { font-size: 11px; color: var(--ink-dim); text-transform: uppercase;
+      letter-spacing: .06em; margin-bottom: 5px; }
+    .spark svg { width: 100%; height: 54px; display: block; }
+
+    /* Rota */
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
+      text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+    .field .val { font-family: var(--mono); font-size: 13px; background: var(--surface-2);
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 36px;
+      display: flex; align-items: center; }
     .field .val.armed { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-    .btnrow { display: flex; gap: 8px; margin: 6px 0 14px; }
-    button.action {
-      flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--line-solid);
-      background: var(--panel-2); color: var(--ink); font-family: var(--sans); font-weight: 600;
-      font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s;
-    }
-    button.action.primary { background: var(--accent); border-color: var(--accent); color: #0B0E14; }
-    button.action:hover { border-color: var(--accent); }
+    .btnrow { display: flex; gap: 8px; margin: 6px 0 12px; }
+    button.action { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--surface-2); color: var(--ink); font-family: var(--sans); font-weight: 600;
+      font-size: 13px; cursor: pointer; }
+    button.action.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.action:disabled { opacity: .5; cursor: not-allowed; }
 
-    .tradeoff { display: none; margin-top: 8px; }
+    .tradeoff { display: none; margin-top: 6px; }
     .tradeoff.show { display: block; }
-    .legrow { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
-    .legrow:last-child { border-bottom: none; }
+    .legrow { display: flex; justify-content: space-between; align-items: center; padding: 9px 0;
+      border-bottom: 1px solid var(--line); }
     .legrow .lead { display: flex; align-items: center; gap: 9px; font-size: 13px; }
-    .legrow .dot { width: 12px; height: 3px; border-radius: 2px; }
-    .legrow .dot.fast { background: var(--fast); }
-    .legrow .dot.safe { background: var(--safe); }
+    .legrow .dot { width: 13px; height: 3px; border-radius: 2px; }
+    .legrow .dot.fast { background: var(--fast); } .legrow .dot.safe { background: var(--safe); }
     .legrow .t { font-family: var(--mono); font-size: 14px; }
-    .verdict {
-      margin-top: 12px; padding: 12px; border-radius: 8px; text-align: center;
-      background: #2FBF7112; border: 1px solid #2FBF7130;
-    }
-    .verdict .big { font-family: var(--mono); font-size: 24px; font-weight: 600; color: var(--safe); }
+    .verdict { margin-top: 11px; padding: 11px; border-radius: 8px; text-align: center;
+      background: #17A6731a; border: 1px solid #17A67333; }
+    .verdict .big { font-family: var(--mono); font-size: 23px; font-weight: 600; color: var(--safe); }
     .verdict .cap { font-size: 12px; color: var(--ink-dim); margin-top: 2px; }
 
-    /* ---- Alt zaman şeridi (replay) ---- */
-    .timebar {
-      position: absolute; left: 14px; right: 368px; bottom: 14px; z-index: 500;
-      background: var(--panel); border: 1px solid var(--line-solid);
-      border-radius: var(--radius); padding: 12px 16px;
-      display: flex; align-items: center; gap: 16px;
-    }
-    @media (max-width: 900px) { .timebar { right: 14px; } .panel { display: none; } }
-    .play {
-      width: 42px; height: 42px; flex: none; border-radius: 50%; cursor: pointer;
+    /* Liste (hotspot + rota dökümü) */
+    .rows { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+    .lrow { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px;
+      cursor: pointer; border: 1px solid transparent; }
+    .lrow:hover { background: var(--surface-2); border-color: var(--line); }
+    .lrow .chip { font-family: var(--mono); font-size: 12px; font-weight: 600; color: #fff;
+      border-radius: 6px; padding: 3px 7px; min-width: 34px; text-align: center; }
+    .lrow .meta { flex: 1; min-width: 0; }
+    .lrow .meta .id { font-family: var(--mono); font-size: 11px; color: var(--ink);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lrow .meta .sub { font-size: 11px; color: var(--ink-dim); }
+
+    /* Alt zaman şeridi */
+    .timebar { position: absolute; left: 14px; right: 384px; bottom: 14px; z-index: 500;
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 11px 15px; display: flex; align-items: center; gap: 15px; box-shadow: var(--shadow); }
+    @media (max-width: 940px) { .timebar { right: 14px; } .panel { display: none; } }
+    .play { width: 40px; height: 40px; flex: none; border-radius: 50%; cursor: pointer;
       border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
-      font-size: 16px; display: grid; place-items: center; transition: background .15s;
-    }
-    .play:hover { background: var(--accent); color: #0B0E14; }
+      font-size: 15px; display: grid; place-items: center; }
+    .play:hover { background: var(--accent); color: #fff; }
     .tstack { flex: 1; }
-    .tstack .now { font-family: var(--mono); font-size: 15px; color: var(--ink); }
+    .tstack .now { font-family: var(--mono); font-size: 15px; }
     .tstack .now .wk { color: var(--accent); }
     .tstack .cap { font-family: var(--mono); font-size: 10px; color: var(--ink-dim);
-      text-transform: uppercase; letter-spacing: 0.07em; }
-    input[type=range] {
-      -webkit-appearance: none; appearance: none; width: 100%; height: 5px; margin-top: 8px;
-      background: var(--panel-2); border-radius: 3px; outline: none;
-    }
-    input[type=range]::-webkit-slider-thumb {
-      -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
-      background: var(--accent); cursor: pointer; box-shadow: 0 0 0 4px var(--accent-soft);
-    }
-    input[type=range]::-moz-range-thumb {
-      width: 16px; height: 16px; border: none; border-radius: 50%;
-      background: var(--accent); cursor: pointer; box-shadow: 0 0 0 4px var(--accent-soft);
-    }
+      text-transform: uppercase; letter-spacing: .06em; }
+    input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
+      margin-top: 7px; background: var(--surface-2); border-radius: 3px; outline: none;
+      border: 1px solid var(--line); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px;
+      border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 0 0 4px var(--accent-soft); }
+    input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: none; border-radius: 50%;
+      background: var(--accent); cursor: pointer; }
     .speed { font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
-      background: none; border: 1px solid var(--line-solid); border-radius: 7px;
-      padding: 6px 9px; cursor: pointer; }
+      background: none; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; cursor: pointer; }
 
-    .toast {
-      position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
-      z-index: 600; background: var(--panel-2); border: 1px solid var(--line-solid);
-      color: var(--ink); font-size: 13px; padding: 10px 16px; border-radius: 999px;
-      opacity: 0; transition: opacity .3s; pointer-events: none; font-family: var(--mono);
-    }
-    .toast.show { opacity: 1; }
+    .toast { position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%); z-index: 600;
+      background: var(--ink); color: #fff; font-size: 13px; padding: 9px 15px; border-radius: 999px;
+      opacity: 0; transition: opacity .3s; pointer-events: none; font-family: var(--mono); }
+    .toast.show { opacity: .95; }
 
-    @media (prefers-reduced-motion: reduce) {
-      * { animation: none !important; transition: none !important; }
-    }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
   </style>
 </head>
 <body>
@@ -236,15 +218,20 @@
   <header class="topbar">
     <div class="brand">
       <span class="mark">Road<b>Risk</b> AI</span>
-      <span class="sub">San Francisco · Proaktif Kaza Riski</span>
+      <span class="sub">San Francisco</span>
     </div>
-    <span class="badge">Simüle gerçek zamanlı · geçmiş replay</span>
+    <span class="badge">Simüle gerçek zamanlı · replay</span>
+    <div class="card seg" id="modelSeg" role="group" aria-label="Model">
+      <button data-model="catboost" aria-pressed="true">CatBoost</button>
+      <button data-model="stgnn" aria-pressed="false">STGNN</button>
+    </div>
     <span class="spacer"></span>
-    <div class="legend">
-      <span class="label">Risk</span>
-      <span class="ends">0</span>
-      <span class="ramp"></span>
-      <span class="ends">100</span>
+    <div class="card wx" id="wxBadge" title="Seçili anın hava koşulları">
+      <span class="ico">🌡️</span><span class="k">—</span>
+    </div>
+    <div class="card legend">
+      <span class="label">Risk</span><span class="ends">0</span>
+      <span class="ramp"></span><span class="ends">100</span>
     </div>
   </header>
 
@@ -252,17 +239,16 @@
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="segment">Segment</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="route">Rota</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="hotspots">Hotspot</button>
     </div>
 
     <section class="tabpane" data-tab="segment" data-active="true">
-      <p class="hint" id="segHint">
-        Haritada bir yol segmentine tıklayın. Seçilen an için <b>risk skoru</b> ve
-        modelin <b>neden</b> riskli bulduğunu (SHAP) göreceksiniz.
-      </p>
+      <p class="hint" id="segHint">Haritada bir yol segmentine tıklayın: <b>risk skoru</b>,
+        modelin <b>neden</b>ini (SHAP), yol/hava detaylarını ve <b>24 saatlik risk grafiğini</b>
+        göreceksiniz.</p>
       <div id="segCard" hidden>
         <div class="gauge">
-          <span class="num" id="segScore">—</span>
-          <span class="of">/100</span>
+          <span class="num" id="segScore">—</span><span class="of">/100</span>
           <span class="meta">
             <div>olasılık: <span id="segProb" style="font-family:var(--mono)">—</span></div>
             <div class="sid" id="segId">—</div>
@@ -270,40 +256,38 @@
         </div>
         <div class="summary" id="segSummary"></div>
         <div class="factors" id="segFactors"></div>
+        <div class="spark" id="segSpark" hidden>
+          <div class="cap">24 saatlik risk (yerel gün)</div>
+          <svg viewBox="0 0 240 54" preserveAspectRatio="none" id="sparkSvg"></svg>
+        </div>
+        <div class="detail" id="segDetail"></div>
       </div>
     </section>
 
     <section class="tabpane" data-tab="route">
-      <p class="hint">
-        Başlangıç ve varış seçmek için <kbd>haritaya tıklayın</kbd> (önce başlangıç,
-        sonra varış). Ardından en hızlı ile en güvenli rotayı karşılaştırın.
-      </p>
-      <div class="field">
-        <label>Başlangıç</label>
-        <div class="val" id="origVal">— (haritaya tıklayın)</div>
-      </div>
-      <div class="field">
-        <label>Varış</label>
-        <div class="val" id="destVal">—</div>
-      </div>
+      <p class="hint">Başlangıç ve varış için <kbd>haritaya tıklayın</kbd>. Zaman değiştikçe
+        rota o anın riskine göre <b>yeniden hesaplanır</b>.</p>
+      <div class="field"><label>Başlangıç</label><div class="val" id="origVal">— (haritaya tıklayın)</div></div>
+      <div class="field"><label>Varış</label><div class="val" id="destVal">—</div></div>
       <div class="btnrow">
         <button class="action" id="routeReset">Temizle</button>
         <button class="action primary" id="routeGo" disabled>Rota bul</button>
       </div>
       <div class="tradeoff" id="tradeoff">
-        <div class="legrow">
-          <span class="lead"><span class="dot fast"></span> En hızlı</span>
-          <span class="t" id="fastMin">—</span>
-        </div>
-        <div class="legrow">
-          <span class="lead"><span class="dot safe"></span> En güvenli</span>
-          <span class="t" id="safeMin">—</span>
-        </div>
-        <div class="verdict">
-          <div class="big" id="riskCut">—</div>
-          <div class="cap">daha az risk maruziyeti · <span id="extraMin">—</span> ek süre</div>
-        </div>
+        <div class="legrow"><span class="lead"><span class="dot fast"></span> En hızlı</span><span class="t" id="fastMin">—</span></div>
+        <div class="legrow"><span class="lead"><span class="dot safe"></span> En güvenli</span><span class="t" id="safeMin">—</span></div>
+        <div class="verdict"><div class="big" id="riskCut">—</div>
+          <div class="cap">daha az risk maruziyeti · <span id="extraMin">—</span> ek süre</div></div>
+        <h4 style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-dim);margin:14px 0 2px">
+          Rota üzerindeki en riskli segmentler</h4>
+        <div class="rows" id="routeSegs"></div>
       </div>
+    </section>
+
+    <section class="tabpane" data-tab="hotspots">
+      <p class="hint">Seçili andaki <b>en riskli segmentler</b>. Tıklayın → haritada odaklanır
+        ve açıklaması açılır.</p>
+      <div class="rows" id="hotRows"></div>
     </section>
   </aside>
 

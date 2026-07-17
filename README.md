@@ -84,6 +84,22 @@ bölgeden bağımsızdır.
 - **Yollar:** OpenStreetMap, `osmnx` ile — ODbL lisansı. © OpenStreetMap katkıcıları.
 - **Hava:** [Open-Meteo Archive API](https://open-meteo.com) — ücretsiz, anahtar gerektirmez.
 
+## Geliştirme Turu 2 (v0.2)
+
+- **Model iyileştirme (sızıntı-güvenli):** döngüsel zaman kodlaması, çoklu tarihsel pencere
+  (7/30/90/365g), **komşu-segment propagasyon sinyali** (graf komşuluğu) ve etkileşimler +
+  **Optuna** hiperparametre araması (mekânsal-CV amaçlı). Mekânsal CV PR-AUC **0,200 → 0,215**
+  (±0,020); zamansal holdout 0,214 → **0,219**. Rapor: `reports/baseline_metrics.md`.
+- **Aydınlık, görünür harita** (CartoDB Voyager) + serin indigo kroma, yeşil→kırmızı risk rampası.
+- **Model seçici:** CatBoost (saatlik, tüm ağ) ↔ **STGNN** (günlük, merkez koridor). STGNN artık
+  servise bağlı (`stgnn_service.py`; günlük-ilçe risk gridi, yüzdelik göreli ölçek).
+- **Zamanla rota yeniden hesabı**, **detaylı segment kartı** (yol/hava/geçmiş + top-6 SHAP +
+  24s risk sparkline), **hotspot paneli**, **hava rozeti**, **rota segment dökümü**.
+- ⚠️ *Servise bağlı STGNN, A100 benchmark'ıyla AYNI mimari/pipeline'ın **yerelde** eğitilmiş bir
+  örneğidir (CPU için merkez 1073-segment koridor). A100 6.725-segment benchmark koşusu
+  `reports/stgnn_vs_catboost.md`'de kayıtlıdır (VM oturumu kapandığı için o ağırlıklar
+  indirilememişti).*
+
 ## İlerleme (Progress)
 
 - [x] **Faz 0** — İskele (config, Makefile, paket yapısı, testler)

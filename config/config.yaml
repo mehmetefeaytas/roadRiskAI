@@ -41,6 +41,7 @@ model:
   learning_rate: 0.05
   cv_folds: 5                     # mekânsal CV fold sayısı (KMeans kümeleri)
   temporal_holdout_date: "2023-01-01"  # eğitim 2021-2022, test H1 2023 (tam veri)
+  optuna_trials: 30               # 0 = kapalı; >0 = mekânsal-CV amaçlı Optuna araması
 
 # --- Hava durumu (Open-Meteo archive) saatlik değişkenler ---
 weather_variables:
