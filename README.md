@@ -72,7 +72,10 @@ bölgeden bağımsızdır.
 ## İlerleme (Progress)
 
 - [x] **Faz 0** — İskele (config, Makefile, paket yapısı, testler)
-- [ ] **Faz 1** — Veri ingestion (CCRS + OSM + Open-Meteo)
+- [x] **Faz 1** — Veri ingestion (CCRS + OSM + Open-Meteo)
+  - Kazalar: 973.401 statewide → **4.719 SF kazası** (2021–2023); şiddet: 3.143 PDO, 1.560 yaralanmalı, 16 ölümlü.
+  - Yollar: SF sürülebilir graf — **10.039 düğüm / 27.633 kenar** (osmnx).
+  - Hava: **26.280 saatlik** kayıt (tam aralık). ⚠️ *Not: Open-Meteo arşivi (ERA5) `visibility` döndürmüyor (%100 null) — Faz 2'de düşürülür, uydurulmaz.*
 - [ ] **Faz 2** — Map-matching & feature engineering
 - [ ] **Faz 3** — CatBoost baseline (PR-AUC, kalibrasyon, spatial-CV)
 - [ ] **Faz 4** — STGNN (Colab, risk propagasyonu)
