@@ -61,6 +61,7 @@ def annotate_risk(
     t: pd.Timestamp,
     crime: CrimeIndex | None = None,
     persona: cost_model.PersonaParams | None = None,
+    risk_map: dict[str, int] | None = None,
 ) -> None:
     """Verilen grafın her kenarına risk skoru ve iki ağırlığı YERİNDE işler.
 
@@ -83,8 +84,11 @@ def annotate_risk(
             (yoksa 0).
         persona: Kargo profili; verilirse her kenara genelleştirilmiş USD
             maliyeti ``w_cost`` işlenir (bkz. `cost_model.edge_cost`).
+        risk_map: Önceden hesaplanmış {segment_id: risk} (API saat önbelleği);
+            verilmezse ``svc.risk_by_segment(t)`` ile hesaplanır.
     """
-    risk_map = svc.risk_by_segment(t)
+    if risk_map is None:
+        risk_map = svc.risk_by_segment(t)
     crime_map = crime.risk_by_segment(t) if crime is not None else {}
     lam = float(svc.cfg.lambda_risk)
     missing = 0
@@ -228,6 +232,7 @@ def compute_routes(
     lam: float | None = None,
     crime: CrimeIndex | None = None,
     persona: cost_model.PersonaParams | None = None,
+    risk_map: dict[str, int] | None = None,
 ) -> dict | None:
     """En hızlı ve en güvenli rotayı hesaplar ve karşılaştırmalı özet döner.
 
@@ -269,7 +274,7 @@ def compute_routes(
 
     lam_safe = float(svc.cfg.lambda_risk if lam is None else lam)
 
-    annotate_risk(graph, svc, t, crime=crime, persona=persona)
+    annotate_risk(graph, svc, t, crime=crime, persona=persona, risk_map=risk_map)
     if lam is not None:
         _set_safe_weight(graph, lam_safe)
 

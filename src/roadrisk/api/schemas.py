@@ -111,15 +111,43 @@ class RouteResponse(BaseModel):
     safest: RouteLeg
     recommended: RouteLeg | None = None  # yalnız persona verildiğinde
     summary: RouteSummary
+    mode: str = "replay"  # replay | forecast
     top_risky: list[RouteSegment] = []  # güvenli/önerilen rotadaki en riskliler
 
 
 class WeatherResponse(BaseModel):
     t: datetime
+    mode: str = "replay"  # replay (geçmiş) | forecast (48s gerçek tahmin)
     precipitation: float | None = None
     temperature_2m: float | None = None
     wind_speed_10m: float | None = None
     weather_code: float | None = None
+
+
+class DepartureScanRequest(BaseModel):
+    origin: LatLng
+    dest: LatLng
+    start_t: datetime
+    window_h: int = Field(default=12, ge=1, le=48)
+    step_h: int = Field(default=1, ge=1, le=6)
+    lam: float | None = None
+    persona: str | None = None
+
+
+class DeparturePoint(BaseModel):
+    t: datetime
+    mode: str  # replay | forecast
+    time_min: float
+    mean_risk: float
+    mean_crime_risk: float
+    risk_exposure: float
+    total_cost_usd: float | None = None  # yalnız persona verildiğinde
+
+
+class DepartureScanResponse(BaseModel):
+    points: list[DeparturePoint]
+    best_departure: DeparturePoint
+    objective: str  # total_cost_usd | risk_exposure
 
 
 class HotspotItem(BaseModel):

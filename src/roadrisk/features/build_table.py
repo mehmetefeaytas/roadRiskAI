@@ -52,14 +52,18 @@ _DROP_WEATHER = {"visibility"}
 # --------------------------------------------------------------------------- #
 
 
-def _positives(matched: pd.DataFrame) -> pd.DataFrame:
-    """Eşleşen kazaları (segment_id, saat) pozitiflerine indirger."""
+def _positives(matched: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """Eşleşen kazaları (segment_id, saat) pozitiflerine indirger.
+
+    `ksi_weighted`: şiddet-ağırlıklı hedef — satırdaki kazaların
+    `cfg.severity_weights` (fatal=10, injury=5, pdo=1) toplamı. Belediye
+    önceliklendirmesi (KSI) bu hedefi kullanır; ikili hedef `crash_occurred`.
+    """
     df = matched.copy()
     df["timestamp_utc"] = df["crash_dt_utc"].dt.floor("h")
-    grp = (
-        df.groupby(["segment_id", "timestamp_utc"], as_index=False)
-        .size()
-        .rename(columns={"size": "crash_count"})
+    df["ksi_w"] = df["severity"].map(cfg.severity_weights).fillna(1.0)
+    grp = df.groupby(["segment_id", "timestamp_utc"], as_index=False).agg(
+        crash_count=("segment_id", "size"), ksi_weighted=("ksi_w", "sum")
     )
     grp["crash_occurred"] = 1
     return grp
@@ -113,6 +117,7 @@ def _sample_negatives(
             "segment_id": list(seg_ids),
             "timestamp_utc": pd.DatetimeIndex(timestamps),
             "crash_count": 0,
+            "ksi_weighted": 0.0,
             "crash_occurred": 0,
         }
     )
@@ -165,9 +170,15 @@ def _add_temporal(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     return df
 
 
-def _add_weather(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
-    """Saatlik hava durumunu zaman damgasına göre ekler (visibility düşürülür)."""
-    wx = weather_mod.fetch_weather(cfg)
+def _add_weather(
+    df: pd.DataFrame, cfg: Config, wx: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Saatlik hava durumunu zaman damgasına göre ekler (visibility düşürülür).
+
+    `wx` verilirse (ör. arşiv + 48s forecast birleşimi) o çerçeve kullanılır;
+    verilmezse arşiv çekilir (eğitimdeki davranış — değişmedi).
+    """
+    wx = weather_mod.fetch_weather(cfg) if wx is None else wx
     wx = wx.drop(columns=[c for c in _DROP_WEATHER if c in wx.columns])
     # Tek nokta: zaman bazlı ortalama (grid ise noktalar arası ortalama).
     wx_vars = [c for c in wx.columns if c not in {"time_utc", "lat", "lon"}]
@@ -288,6 +299,19 @@ def _add_interactions(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _add_context(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """POI (okul/gece hayatı/sinyal/lit) + exposure (PeMS hacim) öznitelikleri.
+
+    Eğitim ve serving AYNI fonksiyonu kullanır (parite). Exposure parquet'i
+    yoksa hacim kolonu HİÇ eklenmez (etiketli config-off; sahte değer yok).
+    """
+    from roadrisk.data.exposure import _add_exposure, load_exposure
+    from roadrisk.features.poi import _add_poi, load_poi
+
+    df = _add_poi(df, load_poi(cfg))
+    return _add_exposure(df, load_exposure(cfg))
+
+
 # --------------------------------------------------------------------------- #
 # Ana akış
 # --------------------------------------------------------------------------- #
@@ -301,7 +325,7 @@ def build_model_table(cfg: Config | None = None) -> pd.DataFrame:
     segments = map_match.build_segments(cfg)
     matched = map_match.match_crashes(cfg)
 
-    positives = _positives(matched)
+    positives = _positives(matched, cfg)
     negatives = _sample_negatives(positives, cfg, rng)
     logger.info(
         "Pozitif: %d, Negatif: %d (oran ~%.1f)",
@@ -315,6 +339,7 @@ def build_model_table(cfg: Config | None = None) -> pd.DataFrame:
     table = _add_historical(table, matched)
     table = _add_neighbor_history(table, segments, matched)
     table = _add_interactions(table)
+    table = _add_context(table, cfg)
 
     # Karıştır (deterministik).
     table = table.sample(frac=1.0, random_state=cfg.random_seed).reset_index(drop=True)

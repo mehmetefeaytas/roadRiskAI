@@ -36,17 +36,33 @@ class RiskService:
     features: list[str]
     segments: gpd.GeoDataFrame
     matched: pd.DataFrame
+    poi: pd.DataFrame | None = None
+    exposure: pd.DataFrame | None = None
+    bands: object | None = None  # UncertaintyBands | None
 
     @classmethod
     def load(cls, cfg: Config | None = None) -> RiskService:
-        """Model + kalibratör + segment/kaza tablolarını yükler."""
+        """Model + kalibratör + segment/kaza/POI/exposure tablolarını yükler."""
+        from roadrisk.data.exposure import load_exposure
+        from roadrisk.features.poi import load_poi
+        from roadrisk.models.uncertainty import UncertaintyBands
+
         cfg = cfg or get_config()
         model, calibrator, meta = baseline.load_trained()
         segments = _load_segments(cfg)
         matched = _load_matched(cfg)
+        # POI/exposure: yalnız model bunları kullanıyorsa yükle (eski
+        # artifact'la geriye uyumluluk — parite meta['features'] üzerinden).
+        feats = set(meta["features"])
+        poi = load_poi(cfg) if "dist_school_m" in feats else None
+        exposure = load_exposure(cfg) if "est_hourly_volume" in feats else None
+        unc_path = baseline.MODELS_DIR / baseline.UNCERTAINTY_FILE
+        bands = UncertaintyBands.from_json(unc_path) if unc_path.exists() else None
         logger.info(
-            "RiskService yüklendi: %d segment, %d eşleşmiş kaza, %d öznitelik",
+            "RiskService yüklendi: %d segment, %d eşleşmiş kaza, %d öznitelik, "
+            "POI=%s, exposure=%s, belirsizlik=%s",
             len(segments), len(matched), len(meta["features"]),
+            poi is not None, exposure is not None, bands is not None,
         )
         return cls(
             cfg=cfg,
@@ -55,6 +71,9 @@ class RiskService:
             features=meta["features"],
             segments=segments,
             matched=matched,
+            poi=poi,
+            exposure=exposure,
+            bands=bands,
         )
 
     def _feature_frame(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
@@ -64,15 +83,52 @@ class RiskService:
         )
         base["timestamp_utc"] = pd.to_datetime(base["timestamp_utc"], utc=True)
         base = build_table._add_temporal(base, self.cfg)
-        base = build_table._add_weather(base, self.cfg)
+        base = build_table._add_weather(
+            base, self.cfg, wx=self._wx(pd.DatetimeIndex(base["timestamp_utc"]))
+        )
         base = build_table._add_road(base, self.segments)
         base = build_table._add_historical(base, self.matched)
         base = build_table._add_neighbor_history(base, self.segments, self.matched)
         base = build_table._add_interactions(base)
+        base = self._add_context(base)
+        return base
+
+    def _wx(self, timestamps: pd.DatetimeIndex) -> pd.DataFrame | None:
+        """Skorlama zamanlarına uygun hava çerçevesi (arşiv + gerekirse forecast).
+
+        Zaman damgalarından biri arşiv penceresinin dışındaysa (gelecek), 48s
+        forecast çerçevesi arşive eklenir. Forecast alınamazsa yalnız arşivle
+        devam edilir ve uyarı loglanır (eksik saat NaN kalır — uydurulmaz).
+        """
+        from roadrisk.data import weather as weather_mod
+
+        archive_end = pd.Timestamp(self.cfg.date_end, tz="UTC") + pd.Timedelta(hours=23)
+        if timestamps.max() <= archive_end:
+            return None  # _add_weather varsayılan arşiv yolunu kullanır
+        wx = weather_mod.fetch_weather(self.cfg)
+        try:
+            fc = weather_mod.fetch_forecast(self.cfg)
+            wx = pd.concat([wx, fc], ignore_index=True)
+        except Exception:  # noqa: BLE001 - ağ hatasında dürüstçe arşivde kal
+            logger.exception("Forecast alınamadı; yalnız arşiv hava kullanılacak.")
+        return wx
+
+    def _add_context(self, base: pd.DataFrame) -> pd.DataFrame:
+        """POI + exposure özniteliklerini (varsa) ekler — eğitimle parite."""
+        from roadrisk.data.exposure import _add_exposure
+        from roadrisk.features.poi import _add_poi
+
+        if self.poi is not None:
+            base = _add_poi(base, self.poi)
+        if self.exposure is not None:
+            base = _add_exposure(base, self.exposure)
         return base
 
     def score(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
-        """Segment listesi için t anındaki olasılık + 0–100 risk skoru döner."""
+        """Segment listesi için t anındaki olasılık + 0–100 risk skoru döner.
+
+        Belirsizlik bantları mevcutsa `risk_lo`/`risk_hi` kolonları da eklenir.
+        """
         frame = self._feature_frame(segment_ids, t)
         x = baseline.prepare_x(frame, self.features)
         cat_idx = [i for i, c in enumerate(x.columns) if c in baseline.CAT_FEATURES]
@@ -81,6 +137,10 @@ class RiskService:
         out = frame[["segment_id"]].copy()
         out["prob"] = prob
         out["risk_score"] = risk.astype(int)
+        if self.bands is not None:
+            lo, hi = self.bands.interval(risk)
+            out["risk_lo"] = lo
+            out["risk_hi"] = hi
         return out
 
     def score_all(self, t: pd.Timestamp) -> pd.DataFrame:
@@ -93,11 +153,14 @@ class RiskService:
             {"segment_id": segment_id, "timestamp_utc": pd.DatetimeIndex(timestamps)}
         )
         base = build_table._add_temporal(base, self.cfg)
-        base = build_table._add_weather(base, self.cfg)
+        base = build_table._add_weather(
+            base, self.cfg, wx=self._wx(pd.DatetimeIndex(base["timestamp_utc"]))
+        )
         base = build_table._add_road(base, self.segments)
         base = build_table._add_historical(base, self.matched)
         base = build_table._add_neighbor_history(base, self.segments, self.matched)
         base = build_table._add_interactions(base)
+        base = self._add_context(base)
         x = baseline.prepare_x(base, self.features)
         cat_idx = [i for i, c in enumerate(x.columns) if c in baseline.CAT_FEATURES]
         prob = self.model.predict_proba(Pool(x, cat_features=cat_idx))[:, 1]

@@ -38,6 +38,9 @@ features:  ## Faz 2: map-matching + modelleme tablosu
 train:  ## Faz 3: CatBoost baseline eğit
 	$(PY) -m roadrisk.models.baseline
 
+train-ksi:  ## KSI (şiddet-ağırlıklı) öncelik modelini eğit
+	$(PY) -m roadrisk.models.ksi
+
 serve:  ## Faz 6: FastAPI sunucusu
 	uv run uvicorn roadrisk.api.main:app --reload --host 127.0.0.1 --port 8000
 

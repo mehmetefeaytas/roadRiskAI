@@ -78,3 +78,52 @@ def test_route(client) -> None:
     assert body["summary"]["risk_reduction_pct"] >= 0
     assert len(body["fastest"]["coordinates"]) > 1
     assert len(body["safest"]["coordinates"]) > 1
+
+
+def test_resolve_time_modlari(client) -> None:
+    """Geçmiş → replay; gelecek 48s içi → forecast; ötesi kelepçelenir."""
+    import pandas as pd
+
+    from roadrisk.api.main import _resolve_time
+
+    ts, mode = _resolve_time(pd.Timestamp("2023-02-15T18:00:00Z").to_pydatetime())
+    assert mode == "replay"
+
+    now = pd.Timestamp.now(tz="UTC").floor("h")
+    ts, mode = _resolve_time((now + pd.Timedelta(hours=24)).to_pydatetime())
+    assert mode == "forecast"
+    assert ts == now + pd.Timedelta(hours=24)
+
+    # Veri penceresi ile bugün arasındaki boşluk → pencere sonuna replay.
+    ts, mode = _resolve_time(pd.Timestamp("2024-06-01T00:00:00Z").to_pydatetime())
+    assert mode == "replay"
+
+    # +48s ötesi → son tahmin saatine kelepçe.
+    ts, mode = _resolve_time((now + pd.Timedelta(hours=90)).to_pydatetime())
+    assert mode == "forecast"
+    assert ts == now + pd.Timedelta(hours=48)
+
+
+def test_segments_mode_alani(client) -> None:
+    r = client.get("/segments", params={"t": "2023-02-15T18:00:00Z",
+                                        "bbox": "-122.42,37.78,-122.41,37.785"})
+    assert r.status_code == 200
+    assert r.json()["mode"] == "replay"
+
+
+def test_departure_scan(client) -> None:
+    body = {
+        "origin": {"lat": 37.7946, "lng": -122.3999},
+        "dest": {"lat": 37.7599, "lng": -122.4148},
+        "start_t": "2023-02-15T06:00:00Z",
+        "window_h": 2, "step_h": 1,
+        "persona": "high_value",
+    }
+    r = client.post("/route/departure_scan", json=body)
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data["points"]) == 3
+    assert data["objective"] == "total_cost_usd"
+    costs = [p["total_cost_usd"] for p in data["points"]]
+    assert all(c is not None for c in costs)
+    assert data["best_departure"]["total_cost_usd"] == min(costs)

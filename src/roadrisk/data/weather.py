@@ -28,11 +28,15 @@ from roadrisk.config import Config, get_config
 logger = logging.getLogger(__name__)
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 WEATHER_RAW_SUBDIR = "weather"  # raw altında
 WEATHER_PARQUET = "weather.parquet"  # interim altında
+FORECAST_JSON = "forecast.json"  # raw/weather altında, TTL'li cache
 
 # Open-Meteo istekleri arası HTTP zaman aşımı (saniye).
 _REQUEST_TIMEOUT = 60.0
+# Forecast cache tazelik süresi (saniye) — 1 saat.
+_FORECAST_TTL_S = 3600
 
 
 def _frange(start: float, stop: float, step: float) -> list[float]:
@@ -176,6 +180,65 @@ def fetch_weather(cfg: Config, *, use_cache: bool = True) -> pd.DataFrame:
     df.to_parquet(parquet_path, index=False)
     logger.info("Parquet yazıldı: %s (%d satır)", parquet_path, len(df))
     return df
+
+
+@retry(
+    retry=retry_if_exception_type(requests.RequestException),
+    stop=stop_after_attempt(5),
+    wait=wait_exponential(multiplier=2, min=2, max=60),
+    reraise=True,
+)
+def _request_forecast(lat: float, lon: float, cfg: Config) -> dict:
+    """Önümüzdeki 48 saat için Open-Meteo forecast API'den saatlik veri çeker.
+
+    Arşivle AYNI değişken listesi istenir; downstream kod kaynaktan bağımsız
+    kalır (şema eşitliği testle doğrulanır).
+    """
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "hourly": ",".join(cfg.weather_variables),
+        "forecast_days": 3,  # 48 saatlik pencereyi güvenle kapsar
+        "timezone": "GMT",
+    }
+    resp = requests.get(FORECAST_URL, params=params, timeout=_REQUEST_TIMEOUT)
+    if resp.status_code == 429 or resp.status_code >= 500:
+        raise requests.HTTPError(
+            f"Yeniden denenebilir HTTP {resp.status_code}: {resp.url}", response=resp
+        )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def fetch_forecast(cfg: Config, *, use_cache: bool = True) -> pd.DataFrame:
+    """48s hava TAHMİNİNİ döndürür (arşivle aynı kolon şeması).
+
+    Cache: `raw/weather/forecast.json`, 1 saat TTL — tahmin verisi sık değişir,
+    süresi dolunca yeniden çekilir. Dönen çerçeve `fetch_weather` ile kolon-eş
+    olduğundan `_add_weather` her iki kaynağı da aynı şekilde işler.
+    DÜRÜSTLÜK: bu satırlar TAHMİNDİR; API yanıtlarında `mode="forecast"`
+    etiketiyle sunulur (geçmiş replay'den ayrık).
+    """
+    import time
+
+    raw_dir = cfg.paths.resolved("raw") / WEATHER_RAW_SUBDIR
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = raw_dir / FORECAST_JSON
+    lat, lon = cfg.bbox.centroid
+
+    payload: dict | None = None
+    if use_cache and cache_path.exists():
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        if time.time() - cached.get("fetched_at", 0) < _FORECAST_TTL_S:
+            payload = cached["payload"]
+    if payload is None:
+        logger.info("Forecast API'den indiriliyor: lat=%s lon=%s", lat, lon)
+        payload = _request_forecast(lat, lon, cfg)
+        cache_path.write_text(
+            json.dumps({"fetched_at": time.time(), "payload": payload}),
+            encoding="utf-8",
+        )
+    return _point_frame(payload, lat, lon, cfg)
 
 
 if __name__ == "__main__":

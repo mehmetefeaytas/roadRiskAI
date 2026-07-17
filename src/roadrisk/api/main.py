@@ -42,14 +42,34 @@ _SCORE_CACHE: OrderedDict[str, pd.DataFrame] = OrderedDict()
 _CACHE_MAX = 64
 
 
-def _clamp_time(t: datetime) -> pd.Timestamp:
-    """İstek zamanını veri aralığına kısıtlar ve saate yuvarlar (UTC)."""
+def _resolve_time(t: datetime) -> tuple[pd.Timestamp, str]:
+    """İstek zamanını (zaman, mod) çiftine çözer.
+
+    Modlar (dürüstlük — UI rozetleri bu alandan beslenir):
+      * ``replay``   — geçmiş veri penceresi (simüle gerçek zamanlı replay).
+        Pencere dışına düşen geçmiş zamanlar pencere sınırına kelepçelenir.
+      * ``forecast`` — şimdi..+48s: gerçek Open-Meteo TAHMİN havasıyla skorlama.
+        +48s ötesi son tahmin saatine kelepçelenir.
+    """
     cfg = _state["cfg"]
     ts = pd.Timestamp(t)
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+    ts = ts.floor("h")
     lo = pd.Timestamp(cfg.date_start, tz="UTC")
     hi = pd.Timestamp(cfg.date_end, tz="UTC") + pd.Timedelta(hours=23)
-    return min(max(ts.floor("h"), lo), hi)
+    now = pd.Timestamp.now(tz="UTC").floor("h")
+    fc_hi = now + pd.Timedelta(hours=48)
+
+    if ts <= hi:
+        return max(ts, lo), "replay"
+    if ts < now:  # veri penceresi ile bugün arası: kayıt yok → pencere sonu
+        return hi, "replay"
+    return min(ts, fc_hi), "forecast"
+
+
+def _clamp_time(t: datetime) -> pd.Timestamp:
+    """Geriye dönük yardımcı: yalnız çözülen zamanı döner."""
+    return _resolve_time(t)[0]
 
 
 def _scored(ts: pd.Timestamp) -> pd.DataFrame:
@@ -143,9 +163,10 @@ def segments(
     """Verilen bbox, zaman ve model için risk skorlu segment GeoJSON'u döner.
 
     `include=crime` → her segment özelliğine `crime_risk` (tarihsel indeks,
-    0-100) eklenir; bkz. /crime/meta yöntem beyanı.
+    0-100) eklenir; bkz. /crime/meta yöntem beyanı. Yanıttaki `mode` alanı
+    `replay` (geçmiş) | `forecast` (48s tahmin havası) ayrımını taşır.
     """
-    ts = _clamp_time(t)
+    ts, mode = _resolve_time(t)
     if model == "stgnn":
         stgnn = _state.get("stgnn")
         if stgnn is None:
@@ -163,11 +184,17 @@ def segments(
         gdf = gdf.cx[w:e, s:n]
 
     cols = ["segment_id", "risk_score", "prob", "highway", "geometry"]
+    wants = set(include.split(",")) if include else set()
+    if "interval" in wants and "risk_lo" in gdf.columns:
+        cols += ["risk_lo", "risk_hi"]
     out = gdf[cols].copy()
     out["risk_score"] = out["risk_score"].fillna(0).astype(int)
     out["prob"] = out["prob"].fillna(0.0).round(4)
+    if "risk_lo" in out.columns:
+        out["risk_lo"] = out["risk_lo"].fillna(0).astype(int)
+        out["risk_hi"] = out["risk_hi"].fillna(0).astype(int)
 
-    wants_crime = include is not None and "crime" in include.split(",")
+    wants_crime = "crime" in wants
     if wants_crime:
         crime = _state.get("crime")
         if crime is None:
@@ -177,6 +204,7 @@ def segments(
 
     return {
         "t": ts.isoformat(),
+        "mode": mode,
         "model": model,
         "count": int(len(out)),
         "geojson": json.loads(out.to_json()),
@@ -192,9 +220,15 @@ def crime_meta() -> dict:
     return crime.meta()
 
 
-def _weather_at(ts: pd.Timestamp) -> dict:
+def _weather_at(ts: pd.Timestamp, mode: str = "replay") -> dict:
     wx = _state["weather"]
     row = wx[wx["time_utc"] == ts]
+    if row.empty and mode == "forecast":
+        try:
+            fc = weather_mod.fetch_forecast(_state["cfg"])
+            row = fc[fc["time_utc"] == ts]
+        except Exception:  # noqa: BLE001 - ağ hatasında boş dön (uydurma yok)
+            logger.exception("Forecast havası alınamadı.")
     if row.empty:
         return {}
     r = row.iloc[0]
@@ -206,8 +240,10 @@ def _weather_at(ts: pd.Timestamp) -> dict:
 
 @app.get("/weather", response_model=schemas.WeatherResponse)
 def weather(t: datetime = Query(...)) -> schemas.WeatherResponse:
-    ts = _clamp_time(t)
-    return schemas.WeatherResponse(t=ts.to_pydatetime(), **_weather_at(ts))
+    ts, mode = _resolve_time(t)
+    return schemas.WeatherResponse(
+        t=ts.to_pydatetime(), mode=mode, **_weather_at(ts, mode)
+    )
 
 
 @app.get("/risk/{segment_id}")
@@ -217,7 +253,7 @@ def risk(
     detail: bool = Query(False),
 ) -> dict:
     """Tek segment-zaman için risk skoru + SHAP açıklaması (+ opsiyonel detay)."""
-    ts = _clamp_time(t)
+    ts, mode = _resolve_time(t)
     svc = _state["svc"]
     if segment_id not in set(svc.segments["segment_id"]):
         raise HTTPException(404, f"Segment bulunamadı: {segment_id}")
@@ -226,11 +262,18 @@ def risk(
     resp = {
         "segment_id": segment_id,
         "t": ts.isoformat(),
+        "mode": mode,
         "risk_score": int(exp["risk_score"]),
         "prob": float(exp["prob"]),
         "factors": exp["factors"],
         "summary": exp["summary"],
     }
+    if svc.bands is not None:
+        lo, hi = svc.bands.interval(pd.Series([exp["risk_score"]]).to_numpy())
+        resp["interval"] = [int(lo[0]), int(hi[0])]
+    crime = _state.get("crime")
+    if crime is not None:
+        resp["crime_risk"] = crime.risk(segment_id, ts)
     if detail:
         frame = svc._feature_frame([segment_id], ts).iloc[0]
         resp["detail"] = {
@@ -286,7 +329,7 @@ def hotspots(
     bbox: str | None = Query(None),
 ) -> dict:
     """t anındaki en riskli N segment (CatBoost)."""
-    ts = _clamp_time(t)
+    ts, _mode = _resolve_time(t)
     scored = _scored(ts)
     df = scored
     if bbox:
@@ -316,19 +359,21 @@ def route(req: schemas.RouteRequest) -> schemas.RouteResponse:
     """
     from roadrisk.routing import cost_model
 
-    ts = _clamp_time(req.t)
+    ts, mode = _resolve_time(req.t)
     persona = None
     if req.persona is not None:
         try:
             persona = cost_model.resolve_persona(_state["cfg"], req.persona)
         except KeyError as err:
             raise HTTPException(422, str(err)) from err
+    scored = _scored(ts)  # saat önbelleği rota için de kullanılır
+    risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
     result = safe_route.compute_routes(
         _state["svc"], _state["graph"],
         origin=(req.origin.lat, req.origin.lng),
         dest=(req.dest.lat, req.dest.lng),
         t=ts, lam=req.lam,
-        crime=_state.get("crime"), persona=persona,
+        crime=_state.get("crime"), persona=persona, risk_map=risk_map,
     )
     if result is None:
         raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
@@ -338,4 +383,60 @@ def route(req: schemas.RouteRequest) -> schemas.RouteResponse:
     result["top_risky"] = sorted(
         segs, key=lambda s: s["risk_score"], reverse=True
     )[:5]
+    result["mode"] = mode
     return schemas.RouteResponse(**result)
+
+
+@app.post("/route/departure_scan", response_model=schemas.DepartureScanResponse)
+def departure_scan(req: schemas.DepartureScanRequest) -> schemas.DepartureScanResponse:
+    """Kalkış saati taraması: pencere içindeki her adımda rota metrikleri.
+
+    En iyi kalkış: persona verilmişse önerilen rotanın toplam USD maliyeti,
+    verilmemişse en güvenli rotanın risk maruziyeti minimize edilir.
+    """
+    from roadrisk.routing import cost_model
+
+    persona = None
+    if req.persona is not None:
+        try:
+            persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+        except KeyError as err:
+            raise HTTPException(422, str(err)) from err
+
+    points: list[schemas.DeparturePoint] = []
+    for h in range(0, req.window_h + 1, req.step_h):
+        t_raw = pd.Timestamp(req.start_t) + pd.Timedelta(hours=h)
+        ts, mode = _resolve_time(t_raw.to_pydatetime())
+        scored = _scored(ts)
+        risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+        result = safe_route.compute_routes(
+            _state["svc"], _state["graph"],
+            origin=(req.origin.lat, req.origin.lng),
+            dest=(req.dest.lat, req.dest.lng),
+            t=ts, lam=req.lam,
+            crime=_state.get("crime"), persona=persona, risk_map=risk_map,
+        )
+        if result is None:
+            raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
+        leg = result.get("recommended") or result["safest"]
+        cc = result["summary"].get("cost_comparison")
+        points.append(
+            schemas.DeparturePoint(
+                t=ts.to_pydatetime(),
+                mode=mode,
+                time_min=round(float(leg["time_min"]), 1),
+                mean_risk=round(float(leg["mean_risk"]), 1),
+                mean_crime_risk=round(float(leg["mean_crime_risk"]), 1),
+                risk_exposure=round(float(leg["risk_exposure"]), 0),
+                total_cost_usd=(cc or {}).get("recommended_total_usd"),
+            )
+        )
+
+    def _objective(p: schemas.DeparturePoint) -> float:
+        return p.total_cost_usd if p.total_cost_usd is not None else p.risk_exposure
+
+    best = min(points, key=_objective)
+    return schemas.DepartureScanResponse(
+        points=points, best_departure=best,
+        objective="total_cost_usd" if persona is not None else "risk_exposure",
+    )

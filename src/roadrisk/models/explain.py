@@ -62,6 +62,11 @@ FEATURE_LABELS: dict[str, str] = {
     "day_of_year": "yılın günü",
     "precip_x_dark": "yağış × karanlık",
     "precip_x_speed": "yağış × hız",
+    "dist_school_m": "okula mesafe",
+    "n_nightlife_250m": "gece hayatı yoğunluğu (250 m)",
+    "has_signal": "sinyalizasyon",
+    "lit": "yol aydınlatması",
+    "est_hourly_volume": "tahmini trafik hacmi",
 }
 
 _GUNLER = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
@@ -95,6 +100,13 @@ _FORMATTERS: dict[str, Callable[[Any], str]] = {
     "oneway": lambda v: "tek yön" if int(v) else "çift yön",
     "hist_crash_count": lambda v: f"geçmişte {int(v)} kaza",
     "hist_crash_30d": lambda v: f"son 30 günde {int(v)} kaza",
+    "dist_school_m": lambda v: f"okula {int(round(float(v)))} m",
+    "n_nightlife_250m": lambda v: f"250 m'de {int(v)} gece mekânı",
+    "has_signal": lambda v: "sinyalizasyonlu" if int(v) else "sinyalsiz",
+    "lit": lambda v: {"yes": "aydınlatmalı yol", "no": "aydınlatmasız yol"}.get(
+        str(v), "aydınlatma bilinmiyor"
+    ),
+    "est_hourly_volume": lambda v: f"~{int(round(float(v)))} araç/saat (tahmini)",
 }
 
 

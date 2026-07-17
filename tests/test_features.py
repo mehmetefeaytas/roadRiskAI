@@ -115,6 +115,8 @@ def test_cyclic_time_in_range() -> None:
 
 
 def test_positives_dedup_and_count() -> None:
+    from roadrisk.config import load_config
+
     seg = "A_B_0"
     matched = pd.DataFrame(
         {
@@ -123,9 +125,10 @@ def test_positives_dedup_and_count() -> None:
             "crash_dt_utc": pd.to_datetime(
                 ["2023-01-01 08:10", "2023-01-01 08:50", "2023-01-01 09:00"], utc=True
             ),
+            "severity": ["injury", "pdo", "pdo"],
         }
     )
-    pos = build_table._positives(matched)
+    pos = build_table._positives(matched, load_config())
     assert len(pos) == 2
     two = pos[pos["segment_id"] == seg].iloc[0]
     assert two["crash_count"] == 2

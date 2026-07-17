@@ -47,13 +47,17 @@ REPORTS_DIR = REPO_ROOT / "reports"
 MODEL_FILE = "catboost_risk.cbm"
 CALIBRATOR_FILE = "calibrator.json"
 FEATURE_META_FILE = "feature_meta.json"
+UNCERTAINTY_FILE = "uncertainty.json"
 
 TARGET = "crash_occurred"
-# Modelden HARİÇ tutulanlar: kimlik/zaman, sızıntı riski (crash_count = hedefle
-# eşdeğer), ve ham konum (mekânsal genellemeyi dürüst ölçmek için lat/lon feature
-# DEĞİL, yalnızca CV bölmesinde kullanılır).
-_EXCLUDE = {TARGET, "crash_count", "segment_id", "timestamp_utc", "seg_lat", "seg_lon"}
-CAT_FEATURES = ["highway", "weather_code"]
+# Modelden HARİÇ tutulanlar: kimlik/zaman, sızıntı riski (crash_count ve
+# ksi_weighted = hedefle eşdeğer), ve ham konum (mekânsal genellemeyi dürüst
+# ölçmek için lat/lon feature DEĞİL, yalnızca CV bölmesinde kullanılır).
+_EXCLUDE = {
+    TARGET, "crash_count", "ksi_weighted", "segment_id", "timestamp_utc",
+    "seg_lat", "seg_lon",
+}
+CAT_FEATURES = ["highway", "weather_code", "lit"]
 
 
 def load_table(cfg: Config) -> pd.DataFrame:
@@ -329,6 +333,8 @@ def _write_report(
         f"| Brier skoru | {metrics['brier']:.4f} |",
         f"| Taban pozitif oranı | {metrics['base_rate']:.4f} |",
         f"| En iyi eşik (F1) | {metrics['best_threshold']:.3f} (F1={metrics['best_f1']:.3f}) |",
+        f"| Belirsizlik bandı kapsamı (hedef ~0.90) | "
+        f"{metrics.get('uncertainty_coverage', float('nan')):.3f} |",
         f"| Confusion @eşik | TP={metrics['tp']} FP={metrics['fp']} "
         f"FN={metrics['fn']} TN={metrics['tn']} |",
         "",
@@ -426,6 +432,28 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
         # İzotonik kalibratör yalnızca 0–100 risk skoru eşlemesi için (aşağıda) fit edilir.
         calib_points = calibration_curve_points(y_te, p_te)
 
+        # Belirsizlik bantları: EĞİTİME GİRMEMİŞ zamansal test dilimi ikiye
+        # bölünür — ilk yarıdan bantlar fit edilir, ikinci yarıda ampirik kapsam
+        # DÜRÜSTÇE ölçülür (bkz. models/uncertainty.py yöntem notu).
+        from roadrisk.models import uncertainty as unc_mod
+
+        cal_calibrator = RiskCalibrator.fit(
+            train_model(x_tr, y_tr, cfg, overrides).predict_proba(
+                Pool(x_tr, cat_features=_cat_feature_idx(x_tr))
+            )[:, 1],
+            y_tr,
+        )
+        risk_te = cal_calibrator.risk_score(p_te)
+        half = len(test) // 2
+        bands = unc_mod.fit_uncertainty(
+            risk_te[:half], y_te.to_numpy()[:half], seed=cfg.random_seed
+        )
+        coverage = unc_mod.empirical_coverage(
+            bands, risk_te[half:], y_te.to_numpy()[half:]
+        )
+        metrics["uncertainty_coverage"] = float(coverage)
+        logger.info("Belirsizlik bandı ampirik kapsamı (holdout): %.3f", coverage)
+
         mlflow.log_metrics(
             {k: v for k, v in metrics.items() if isinstance(v, int | float)}
         )
@@ -440,6 +468,7 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
 
         # Kayıt.
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        bands.to_json(MODELS_DIR / UNCERTAINTY_FILE)
         final_model.save_model(str(MODELS_DIR / MODEL_FILE))
         (MODELS_DIR / CALIBRATOR_FILE).write_text(
             json.dumps(final_calibrator.to_json()), encoding="utf-8"
