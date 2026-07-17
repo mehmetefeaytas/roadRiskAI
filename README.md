@@ -76,7 +76,10 @@ bölgeden bağımsızdır.
   - Kazalar: 973.401 statewide → **4.719 SF kazası** (2021–2023); şiddet: 3.143 PDO, 1.560 yaralanmalı, 16 ölümlü.
   - Yollar: SF sürülebilir graf — **10.039 düğüm / 27.633 kenar** (osmnx).
   - Hava: **26.280 saatlik** kayıt (tam aralık). ⚠️ *Not: Open-Meteo arşivi (ERA5) `visibility` döndürmüyor (%100 null) — Faz 2'de düşürülür, uydurulmaz.*
-- [ ] **Faz 2** — Map-matching & feature engineering
+- [x] **Faz 2** — Map-matching & feature engineering
+  - Map-match: 4.370/4.719 kaza ≤50 m'ye bağlandı (**%92,6 eşleşme**); 436 tekil segment.
+  - Modelleme tablosu: **25.542 satır** (4.257 pozitif + 21.285 negatif, oran 1:5, class balance 0,167).
+  - Negatif örnekleme: pozitif segment + saat dağılımına eşlenmiş. Tarihsel feature'lar **sızıntı-güvenli** (t'den kesinlikle önce; birim testiyle doğrulandı).
 - [ ] **Faz 3** — CatBoost baseline (PR-AUC, kalibrasyon, spatial-CV)
 - [ ] **Faz 4** — STGNN (Colab, risk propagasyonu)
 - [ ] **Faz 5** — SHAP açıklanabilirlik
