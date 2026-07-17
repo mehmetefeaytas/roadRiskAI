@@ -39,3 +39,7 @@ cache/
 
 # CatBoost training logs
 catboost_info/
+
+# Playwright / dogrulama ciktilari
+.playwright-mcp/
+/roadrisk-*.png

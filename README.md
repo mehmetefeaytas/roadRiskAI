@@ -90,5 +90,7 @@ bölgeden bağımsızdır.
 - [ ] **Faz 5** — SHAP açıklanabilirlik
 - [ ] **Faz 6** — FastAPI serving
 - [ ] **Faz 7** — Güvenli rota motoru
-- [ ] **Faz 8** — Frontend (Türkçe, Leaflet + replay)
+- [x] **Faz 8** — Frontend (Türkçe, Leaflet + replay)
+  - Kontrol-odası estetiği (koyu tema, indigo kroma, yeşil→kırmızı risk rampası), tümüyle **Türkçe**.
+  - 4 özellik canlı API'ye karşı doğrulandı: risk ısı haritası, zaman kaydırıcısı replay, segment→SHAP açıklama kartı, en hızlı vs en güvenli rota + trade-off.
 - [ ] **Faz 9** — Dokümantasyon & demo cilası
