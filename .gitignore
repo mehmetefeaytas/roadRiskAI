@@ -23,6 +23,9 @@ data/processed/*
 # MLflow
 mlruns/
 
+# osmnx HTTP cache
+cache/
+
 # Model ağırlıkları (büyük)
 *.cbm
 *.pt
