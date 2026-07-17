@@ -67,12 +67,41 @@ function wxIcon(code) {
   return "🌤️";
 }
 
-/* ---- harita (AYDINLIK basemap) ---- */
+/* ---- harita (AYDINLIK basemap, ücretsiz sağlayıcılar + otomatik yedek) ----
+   CartoCDN bazı ağlardan erişilemiyor (harita boş kalıyordu); varsayılan artık
+   standart OSM. Art arda tile hatasında sıradaki ücretsiz sağlayıcıya geçilir. */
+const TILE_PROVIDERS = [
+  {
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    opts: { attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a> katkıcıları', maxZoom: 19 },
+  },
+  {
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    opts: { attribution: "© Esri — World Street Map", maxZoom: 19 },
+  },
+  {
+    url: "https://{s}.basemap.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+    opts: {
+      attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>',
+      subdomains: "abcd", maxZoom: 20,
+    },
+  },
+];
 const map = L.map("map", { zoomControl: true }).setView([37.773, -122.431], 13);
-L.tileLayer("https://{s}.basemap.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>',
-  subdomains: "abcd", maxZoom: 20,
-}).addTo(map);
+let baseLayer = null;
+function mountBasemap(i) {
+  if (i >= TILE_PROVIDERS.length) return; // tüm sağlayıcılar düştü — risk ağı yine görünür
+  const p = TILE_PROVIDERS[i];
+  if (baseLayer) map.removeLayer(baseLayer);
+  baseLayer = L.tileLayer(p.url, p.opts).addTo(map);
+  let errors = 0, loaded = false;
+  baseLayer.on("tileload", () => { loaded = true; errors = 0; });
+  baseLayer.on("tileerror", () => {
+    errors += 1;
+    if (!loaded && errors >= 4) mountBasemap(i + 1); // hiç yüklenemedi → sıradakine geç
+  });
+}
+mountBasemap(0);
 map.createPane("routes"); map.getPane("routes").style.zIndex = 650;
 
 /* ---- segment risk katmanı ---- */

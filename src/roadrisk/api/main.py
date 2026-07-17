@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from roadrisk.api import schemas
 from roadrisk.config import get_config
 from roadrisk.data import weather as weather_mod
+from roadrisk.features.crime_index import CrimeIndex
 from roadrisk.models import explain as explain_mod
 from roadrisk.models.predict import RiskService
 from roadrisk.models.stgnn_service import STGNNService
@@ -88,12 +89,17 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("STGNN servisi yüklenemedi; yalnızca CatBoost.")
         stgnn = None
+    # Suç indeksi (opsiyonel — parquet yoksa None; katman kapalı).
+    crime = CrimeIndex.load(cfg) if cfg.crime is not None else None
 
     _state.update(
         cfg=cfg, svc=svc, graph=graph, segments=segments, centroids=centroids,
-        weather=wx_hourly, stgnn=stgnn,
+        weather=wx_hourly, stgnn=stgnn, crime=crime,
     )
-    logger.info("Servis hazır: %d segment. STGNN: %s", len(segments), stgnn is not None)
+    logger.info(
+        "Servis hazır: %d segment. STGNN: %s, suç katmanı: %s",
+        len(segments), stgnn is not None, crime is not None,
+    )
     yield
     _state.clear()
 
@@ -112,6 +118,7 @@ def health() -> schemas.HealthResponse:
         n_segments=len(_state["segments"]),
         date_start=str(cfg.date_start),
         date_end=str(cfg.date_end),
+        crime_layer=_state.get("crime") is not None,
     )
 
 
@@ -131,8 +138,13 @@ def segments(
     t: datetime = Query(..., description="ISO zaman damgası"),
     bbox: str | None = Query(None, description="west,south,east,north"),
     model: str = Query("catboost", pattern="^(catboost|stgnn)$"),
+    include: str | None = Query(None, description="virgüllü ek katmanlar: crime"),
 ) -> dict:
-    """Verilen bbox, zaman ve model için risk skorlu segment GeoJSON'u döner."""
+    """Verilen bbox, zaman ve model için risk skorlu segment GeoJSON'u döner.
+
+    `include=crime` → her segment özelliğine `crime_risk` (tarihsel indeks,
+    0-100) eklenir; bkz. /crime/meta yöntem beyanı.
+    """
     ts = _clamp_time(t)
     if model == "stgnn":
         stgnn = _state.get("stgnn")
@@ -150,15 +162,34 @@ def segments(
             raise HTTPException(400, "bbox formatı: west,south,east,north") from err
         gdf = gdf.cx[w:e, s:n]
 
-    out = gdf[["segment_id", "risk_score", "prob", "highway", "geometry"]].copy()
+    cols = ["segment_id", "risk_score", "prob", "highway", "geometry"]
+    out = gdf[cols].copy()
     out["risk_score"] = out["risk_score"].fillna(0).astype(int)
     out["prob"] = out["prob"].fillna(0.0).round(4)
+
+    wants_crime = include is not None and "crime" in include.split(",")
+    if wants_crime:
+        crime = _state.get("crime")
+        if crime is None:
+            raise HTTPException(404, "Suç katmanı mevcut değil (make data).")
+        cmap = crime.risk_by_segment(ts)
+        out["crime_risk"] = out["segment_id"].map(cmap).fillna(0).astype(int)
+
     return {
         "t": ts.isoformat(),
         "model": model,
         "count": int(len(out)),
         "geojson": json.loads(out.to_json()),
     }
+
+
+@app.get("/crime/meta")
+def crime_meta() -> dict:
+    """Suç katmanının yöntem beyanı (dürüstlük: tarihsel indeks, model değil)."""
+    crime = _state.get("crime")
+    if crime is None:
+        raise HTTPException(404, "Suç katmanı mevcut değil.")
+    return crime.meta()
 
 
 def _weather_at(ts: pd.Timestamp) -> dict:

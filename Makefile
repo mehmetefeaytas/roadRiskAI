@@ -27,8 +27,10 @@ format:  ## ruff ile otomatik format
 test:  ## pytest çalıştır
 	uv run pytest
 
-data:  ## Faz 1: kaza + yol + hava verisini indir
+data:  ## Faz 1: kaza + yol + hava + suç (SFPD) verisini indir
 	$(PY) -m roadrisk.data.ingest
+	$(PY) -m roadrisk.data.crime
+	$(PY) -m roadrisk.features.crime_index
 
 features:  ## Faz 2: map-matching + modelleme tablosu
 	$(PY) -m roadrisk.features.build_table

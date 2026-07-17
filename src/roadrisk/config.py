@@ -64,6 +64,41 @@ class ModelConfig(BaseModel):
     optuna_trials: int = 0  # >0 ise Optuna hiperparametre araması yapılır
 
 
+class CrimeConfig(BaseModel):
+    """SFPD suç verisi + tarihsel yoğunluk indeksi ayarları.
+
+    DÜRÜSTLÜK: indeks bir tahmin modeli DEĞİLDİR — geçmiş olay kayıtlarının
+    şiddet-ağırlıklı, zaman-bantlı kernel yoğunluğunun yüzdelik sırasıdır.
+    """
+
+    socrata_url: str = "https://data.sfgov.org/resource/wg3w-h783.json"
+    kernel_sigma_m: float = 150.0
+    cutoff_m: float = 450.0
+    # Olay kategorisi → ağırlık; listede olmayan kategoriler indekse girmez.
+    category_weights: dict[str, float] = Field(default_factory=dict)
+    serve_model: bool = False  # True → rota maliyetinde indeks yerine model skoru
+
+
+class RouteCostConfig(BaseModel):
+    """Genelleştirilmiş rota maliyeti (USD) genel varsayılanları."""
+
+    value_of_time_usd_per_min: float = 0.75
+    fuel_price_usd_per_l: float = 1.35
+    default_fuel_l_per_100km: float = 12.0
+
+
+class PersonaConfig(BaseModel):
+    """Kargo profili: risk/suç ceza ağırlıkları + opsiyonel araç parametreleri.
+
+    Boş bırakılan alanlar `route_cost` genel varsayılanlarından doldurulur.
+    """
+
+    lambda_crash_usd_per_km: float = 0.0
+    mu_crime_usd_per_km: float = 0.0
+    fuel_l_per_100km: float | None = None
+    value_of_time_usd_per_min: float | None = None
+
+
 class Paths(BaseModel):
     raw: str = "data/raw"
     interim: str = "data/interim"
@@ -96,6 +131,15 @@ class Config(BaseModel):
     random_seed: int = 42
 
     lambda_risk: float = 3.0
+
+    # KSI ağırlıkları: ölümlü/yaralanmalı kazalar maddi-hasarlıdan çok daha ağır.
+    severity_weights: dict[str, float] = Field(
+        default_factory=lambda: {"fatal": 10.0, "injury": 5.0, "pdo": 1.0}
+    )
+
+    route_cost: RouteCostConfig = Field(default_factory=RouteCostConfig)
+    personas: dict[str, PersonaConfig] = Field(default_factory=dict)
+    crime: CrimeConfig | None = None
 
     model: ModelConfig = Field(default_factory=ModelConfig)
 
@@ -139,6 +183,9 @@ class Settings(BaseSettings):
     mapbox_token: str | None = None
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    # PeMS (trafik hacmi) kimlik bilgileri — yalnız .env'den, asla commit edilmez.
+    pems_username: str | None = None
+    pems_password: str | None = None
 
 
 @lru_cache(maxsize=1)

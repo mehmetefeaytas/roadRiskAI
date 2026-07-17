@@ -13,6 +13,7 @@ class HealthResponse(BaseModel):
     n_segments: int
     date_start: str
     date_end: str
+    crime_layer: bool = False
     note: str = "Simüle gerçek zamanlı (geçmiş veri replay)."
 
 

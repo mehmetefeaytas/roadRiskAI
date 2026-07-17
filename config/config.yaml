@@ -33,6 +33,58 @@ random_seed: 42
 # --- Rota motoru ---
 lambda_risk: 3.0          # güvenli rotada risk cezası ağırlığı (0 = en hızlı)
 
+# --- KSI ağırlıkları (ölümlü=10, yaralanmalı=5, maddi hasarlı=1) ---
+# Gerekçe: Vision Zero önceliklendirmesi can kaybı/ciddi yaralanma odaklıdır;
+# ürün sıralaması (priority) bu ağırlıklı hedefi kullanır.
+severity_weights:
+  fatal: 10.0
+  injury: 5.0
+  pdo: 1.0
+
+# --- Genelleştirilmiş rota maliyeti (USD) ---
+# edge_cost($) = zaman + yakıt + λ_kaza·(risk/100)·km + μ_suç·(suç/100)·km
+route_cost:
+  value_of_time_usd_per_min: 0.75   # sürücü+araç dakika maliyeti (varsayım, config)
+  fuel_price_usd_per_l: 1.35        # CA ortalama benzin (varsayım, config)
+  default_fuel_l_per_100km: 12.0
+
+# --- Kargo profilleri (personas) ---
+# Yüksek güvenlikli taşımalar (darphane/mücevher/konvoy) suç riskine karşı çok
+# hassastır (yüksek μ); hazmat kaza sonuçlarına karşı hassastır (yüksek λ).
+personas:
+  standard:
+    lambda_crash_usd_per_km: 0.5
+    mu_crime_usd_per_km: 0.0
+  high_value:
+    lambda_crash_usd_per_km: 3.0
+    mu_crime_usd_per_km: 6.0
+    fuel_l_per_100km: 16.0          # zırhlı araç daha çok yakar
+    value_of_time_usd_per_min: 1.5  # güvenlik ekibi maliyeti
+  hazmat:
+    lambda_crash_usd_per_km: 10.0
+    mu_crime_usd_per_km: 1.5
+    fuel_l_per_100km: 28.0
+
+# --- Suç katmanı (SFPD olay kayıtları — GERÇEK VERİ) ---
+# DÜRÜSTLÜK: Bu katman bir tahmin modeli değil, geçmiş olayların şiddet-ağırlıklı
+# zaman-bantlı kernel yoğunluğunun yüzdelik sırasıdır (0-100 göreli indeks).
+crime:
+  socrata_url: "https://data.sfgov.org/resource/wg3w-h783.json"
+  kernel_sigma_m: 150.0
+  cutoff_m: 450.0
+  serve_model: false        # true → rota maliyetinde indeks yerine model skoru
+  category_weights:         # listede olmayan kategoriler indekse girmez
+    "Homicide": 1.0
+    "Robbery": 1.0
+    "Assault": 0.8
+    "Weapons Offense": 0.7
+    "Weapons Carrying Etc": 0.7
+    "Motor Vehicle Theft": 0.5
+    "Motor Vehicle Theft?": 0.5
+    "Burglary": 0.4
+    "Arson": 0.4
+    "Larceny Theft": 0.2
+
 # --- Model (CatBoost baseline) ---
 model:
   imbalance_method: "balanced"   # balanced | none | adasyn (karşılaştırma için)
