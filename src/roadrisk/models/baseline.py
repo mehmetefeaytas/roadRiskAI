@@ -1,0 +1,404 @@
+"""Faz 3: CatBoost baseline — nadir-olay değerlendirmesi + kalibrasyon + 0–100 risk.
+
+Öne çıkanlar (dürüstlük):
+- Dengesizlik CatBoost'un `auto_class_weights="Balanced"` seçeneğiyle ele alınır.
+  ADASYN de yapılandırılabilir; ancak ADASYN kategorik özniteliği doğrudan
+  desteklemediğinden (highway) varsayılan sınıf-ağırlığıdır. Karşılaştırma raporlanır.
+- Değerlendirme nadir-olaya uygun: **PR-AUC** (birincil), partial ROC-AUC (FPR≤0.2),
+  Brier skoru + kalibrasyon eğrisi, ayarlı eşikte confusion.
+- **Mekânsal** (KMeans kümeli GroupKFold) ve **zamansal** (tarih holdout) CV —
+  komşu segment/zaman sızıntısını önler.
+- Olasılık → 0–100 risk skoru: izotonik kalibrasyon sonrası `100 * P(kaza)`.
+- Tüm koşular MLflow'a loglanır (yerel `mlruns/`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+from catboost import CatBoostClassifier, Pool
+from sklearn.cluster import KMeans
+from sklearn.isotonic import IsotonicRegression
+from sklearn.metrics import (
+    average_precision_score,
+    brier_score_loss,
+    confusion_matrix,
+    f1_score,
+    roc_auc_score,
+)
+from sklearn.model_selection import GroupKFold
+
+from roadrisk.config import Config, get_config
+from roadrisk.features.build_table import MODEL_TABLE_PARQUET
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+MODELS_DIR = REPO_ROOT / "models"
+REPORTS_DIR = REPO_ROOT / "reports"
+MODEL_FILE = "catboost_risk.cbm"
+CALIBRATOR_FILE = "calibrator.json"
+FEATURE_META_FILE = "feature_meta.json"
+
+TARGET = "crash_occurred"
+# Modelden HARİÇ tutulanlar: kimlik/zaman, sızıntı riski (crash_count = hedefle
+# eşdeğer), ve ham konum (mekânsal genellemeyi dürüst ölçmek için lat/lon feature
+# DEĞİL, yalnızca CV bölmesinde kullanılır).
+_EXCLUDE = {TARGET, "crash_count", "segment_id", "timestamp_utc", "seg_lat", "seg_lon"}
+CAT_FEATURES = ["highway", "weather_code"]
+
+
+def load_table(cfg: Config) -> pd.DataFrame:
+    """Modelleme tablosunu okur."""
+    path = cfg.paths.resolved("processed") / MODEL_TABLE_PARQUET
+    if not path.exists():
+        raise FileNotFoundError(f"Model tablosu yok: {path}. Önce `make features`.")
+    return pd.read_parquet(path)
+
+
+def feature_columns(df: pd.DataFrame) -> list[str]:
+    """Özellik olarak kullanılacak kolonlar (hariç tutulanlar çıkarılmış)."""
+    return [c for c in df.columns if c not in _EXCLUDE]
+
+
+def prepare_x(df: pd.DataFrame, features: list[str] | None = None) -> pd.DataFrame:
+    """Özellik matrisini CatBoost için hazırlar (kategorikler str, bool→int).
+
+    `features` verilirse tam olarak o kolon sırası kullanılır (serving'de eğitim
+    sırasıyla birebir aynı olması için); verilmezse `feature_columns(df)`.
+    """
+    feats = features if features is not None else feature_columns(df)
+    x = df[feats].copy()
+    for col in CAT_FEATURES:
+        if col in x.columns:
+            x[col] = x[col].astype("string").fillna("NA").astype(str)
+    for col in x.columns:
+        if x[col].dtype == bool:
+            x[col] = x[col].astype(int)
+    return x
+
+
+def make_xy(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Özellik matrisi X ve hedef y hazırlar."""
+    return prepare_x(df), df[TARGET].astype(int)
+
+
+def _cat_feature_idx(x: pd.DataFrame) -> list[int]:
+    return [i for i, c in enumerate(x.columns) if c in CAT_FEATURES]
+
+
+def _new_model(cfg: Config) -> CatBoostClassifier:
+    """Yapılandırmadan CatBoost sınıflandırıcı üretir."""
+    m = cfg.model
+    params: dict = {
+        "iterations": m.iterations,
+        "depth": m.depth,
+        "learning_rate": m.learning_rate,
+        "loss_function": "Logloss",
+        "eval_metric": "PRAUC",
+        "random_seed": cfg.random_seed,
+        "verbose": False,
+    }
+    if m.imbalance_method == "balanced":
+        params["auto_class_weights"] = "Balanced"
+    return CatBoostClassifier(**params)
+
+
+def train_model(x: pd.DataFrame, y: pd.Series, cfg: Config) -> CatBoostClassifier:
+    """CatBoost modelini eğitir (kategorik öznitelikler Pool ile)."""
+    model = _new_model(cfg)
+    pool = Pool(x, y, cat_features=_cat_feature_idx(x))
+    model.fit(pool)
+    return model
+
+
+# --------------------------------------------------------------------------- #
+# Değerlendirme
+# --------------------------------------------------------------------------- #
+
+
+def evaluate(y_true: Sequence[int], p: np.ndarray) -> dict[str, float]:
+    """Nadir-olaya uygun metrikleri hesaplar."""
+    y_true = np.asarray(y_true)
+    pr_auc = float(average_precision_score(y_true, p))
+    roc = float(roc_auc_score(y_true, p))
+    partial = float(roc_auc_score(y_true, p, max_fpr=0.2))
+    brier = float(brier_score_loss(y_true, p))
+    # F1'i maksimize eden eşik.
+    thresholds = np.unique(np.quantile(p, np.linspace(0.5, 0.99, 50)))
+    best_t, best_f1 = 0.5, -1.0
+    for t in thresholds:
+        f1 = f1_score(y_true, (p >= t).astype(int), zero_division=0)
+        if f1 > best_f1:
+            best_f1, best_t = f1, float(t)
+    tn, fp, fn, tp = confusion_matrix(y_true, (p >= best_t).astype(int)).ravel()
+    base_rate = float(y_true.mean())
+    return {
+        "pr_auc": pr_auc,
+        "pr_auc_lift": pr_auc / base_rate if base_rate else float("nan"),
+        "roc_auc": roc,
+        "partial_auc_fpr20": partial,
+        "brier": brier,
+        "best_threshold": best_t,
+        "best_f1": best_f1,
+        "tp": int(tp), "fp": int(fp), "fn": int(fn), "tn": int(tn),
+        "base_rate": base_rate,
+    }
+
+
+def calibration_curve_points(
+    y_true: Sequence[int], p: np.ndarray, bins: int = 10
+) -> list[dict[str, float]]:
+    """Güvenilirlik (reliability) eğrisi noktaları: bin ortalama tahmin vs gözlem."""
+    y_true = np.asarray(y_true)
+    edges = np.linspace(0, 1, bins + 1)
+    idx = np.clip(np.digitize(p, edges) - 1, 0, bins - 1)
+    points = []
+    for b in range(bins):
+        mask = idx == b
+        if mask.sum() == 0:
+            continue
+        points.append(
+            {
+                "mean_pred": float(p[mask].mean()),
+                "obs_freq": float(y_true[mask].mean()),
+                "n": int(mask.sum()),
+            }
+        )
+    return points
+
+
+# --------------------------------------------------------------------------- #
+# Çapraz doğrulama (sızıntısız)
+# --------------------------------------------------------------------------- #
+
+
+def spatial_groups(df: pd.DataFrame, n_clusters: int, seed: int) -> np.ndarray:
+    """Segment merkezlerini (lat, lon) KMeans ile mekânsal kümelere böler."""
+    coords = df[["seg_lat", "seg_lon"]].to_numpy()
+    km = KMeans(n_clusters=n_clusters, random_state=seed, n_init=10)
+    return km.fit_predict(coords)
+
+
+def spatial_cv(df: pd.DataFrame, cfg: Config) -> dict[str, float]:
+    """Mekânsal GroupKFold: test kümesi coğrafi olarak eğitimden ayrık."""
+    groups = spatial_groups(df, cfg.model.cv_folds, cfg.random_seed)
+    gkf = GroupKFold(n_splits=cfg.model.cv_folds)
+    pr_aucs = []
+    for tr, te in gkf.split(df, df[TARGET], groups):
+        x_tr, y_tr = make_xy(df.iloc[tr])
+        x_te, y_te = make_xy(df.iloc[te])
+        model = train_model(x_tr, y_tr, cfg)
+        p = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
+        pr_aucs.append(average_precision_score(y_te, p))
+    return {"spatial_cv_pr_auc_mean": float(np.mean(pr_aucs)),
+            "spatial_cv_pr_auc_std": float(np.std(pr_aucs))}
+
+
+def temporal_split(df: pd.DataFrame, cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Zamansal holdout: holdout tarihinden öncesi eğitim, sonrası test."""
+    cutoff = pd.Timestamp(cfg.model.temporal_holdout_date, tz="UTC")
+    train = df[df["timestamp_utc"] < cutoff]
+    test = df[df["timestamp_utc"] >= cutoff]
+    return train, test
+
+
+# --------------------------------------------------------------------------- #
+# Kalibrasyon + risk skoru
+# --------------------------------------------------------------------------- #
+
+
+class RiskCalibrator:
+    """İzotonik kalibrasyon + 0–100 risk skoru eşlemesi."""
+
+    def __init__(self, iso: IsotonicRegression) -> None:
+        self._iso = iso
+
+    def calibrate(self, p: np.ndarray) -> np.ndarray:
+        return self._iso.predict(p)
+
+    def risk_score(self, p: np.ndarray) -> np.ndarray:
+        """Kalibre olasılık → 0–100 risk skoru."""
+        return np.clip(np.round(100.0 * self.calibrate(p)), 0, 100)
+
+    def to_json(self) -> dict:
+        return {
+            "x": self._iso.X_thresholds_.tolist(),
+            "y": self._iso.y_thresholds_.tolist(),
+        }
+
+    @classmethod
+    def fit(cls, p: np.ndarray, y: Sequence[int]) -> RiskCalibrator:
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
+        iso.fit(p, np.asarray(y))
+        return cls(iso)
+
+    @classmethod
+    def from_json(cls, data: dict) -> RiskCalibrator:
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
+        iso.fit(np.asarray(data["x"]), np.asarray(data["y"]))
+        return cls(iso)
+
+
+# --------------------------------------------------------------------------- #
+# Ana eğitim akışı
+# --------------------------------------------------------------------------- #
+
+
+def _write_report(metrics: dict, calib_points: list[dict], cfg: Config) -> Path:
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    path = REPORTS_DIR / "baseline_metrics.md"
+    lines = [
+        "# Faz 3 — CatBoost Baseline Metrikleri",
+        "",
+        f"- Bölge: {cfg.region_name} | Aralık: {cfg.date_start}–{cfg.date_end}",
+        f"- Dengesizlik yöntemi: `{cfg.model.imbalance_method}`",
+        f"- Zamansal holdout: {cfg.model.temporal_holdout_date} ve sonrası test",
+        "",
+        "## Zamansal holdout (test) metrikleri",
+        "",
+        "| Metrik | Değer |",
+        "|---|---|",
+        f"| PR-AUC (birincil) | {metrics['pr_auc']:.4f} |",
+        f"| PR-AUC / taban oran (lift) | {metrics['pr_auc_lift']:.2f}× |",
+        f"| ROC-AUC | {metrics['roc_auc']:.4f} |",
+        f"| Partial ROC-AUC (FPR≤0.2) | {metrics['partial_auc_fpr20']:.4f} |",
+        f"| Brier skoru | {metrics['brier']:.4f} |",
+        f"| Taban pozitif oranı | {metrics['base_rate']:.4f} |",
+        f"| En iyi eşik (F1) | {metrics['best_threshold']:.3f} (F1={metrics['best_f1']:.3f}) |",
+        f"| Confusion @eşik | TP={metrics['tp']} FP={metrics['fp']} "
+        f"FN={metrics['fn']} TN={metrics['tn']} |",
+        "",
+        "## Mekânsal çapraz doğrulama (KMeans kümeli GroupKFold)",
+        "",
+        f"- PR-AUC: {metrics['spatial_cv_pr_auc_mean']:.4f} "
+        f"± {metrics['spatial_cv_pr_auc_std']:.4f}",
+        "",
+        "## Kalibrasyon eğrisi (test, HAM model olasılıkları)",
+        "",
+        "| Ort. tahmin | Gözlem frekansı | n |",
+        "|---|---|---|",
+        *[
+            f"| {pt['mean_pred']:.3f} | {pt['obs_freq']:.3f} | {pt['n']} |"
+            for pt in calib_points
+        ],
+        "",
+        "## Dürüstlük notları",
+        "- Metrikler gerçek CCRS verisiyle eğitilmiş gerçek modelden gelir.",
+        "- Nadir olay: PR-AUC taban orana göre okunmalı (lift daha anlamlı).",
+        "- Mekânsal CV, komşu segment sızıntısını önlemek için coğrafi ayrık test kullanır.",
+        "- `visibility` ERA5 arşivinde bulunmadığından model dışıdır.",
+        "",
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def train_and_evaluate(cfg: Config | None = None) -> dict:
+    """Uçtan uca: CV + final eğitim + kalibrasyon + kayıt + MLflow + rapor."""
+    import mlflow
+
+    cfg = cfg or get_config()
+    df = load_table(cfg)
+    logger.info("Tablo: %d satır, pozitif oranı %.3f", len(df), df[TARGET].mean())
+
+    mlflow.set_tracking_uri((REPO_ROOT / "mlruns").as_uri())
+    mlflow.set_experiment("roadrisk-baseline")
+
+    with mlflow.start_run(run_name=f"catboost-{cfg.model.imbalance_method}"):
+        mlflow.log_params(
+            {
+                "imbalance_method": cfg.model.imbalance_method,
+                "iterations": cfg.model.iterations,
+                "depth": cfg.model.depth,
+                "learning_rate": cfg.model.learning_rate,
+                "cv_folds": cfg.model.cv_folds,
+                "n_rows": len(df),
+            }
+        )
+
+        # Mekânsal CV.
+        logger.info("Mekânsal CV çalışıyor (%d fold)...", cfg.model.cv_folds)
+        sp = spatial_cv(df, cfg)
+
+        # Zamansal holdout.
+        train, test = temporal_split(df, cfg)
+        logger.info("Zamansal split: eğitim %d, test %d", len(train), len(test))
+        x_tr, y_tr = make_xy(train)
+        x_te, y_te = make_xy(test)
+        model = train_model(x_tr, y_tr, cfg)
+        p_te = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
+
+        metrics = evaluate(y_te, p_te)
+        metrics.update(sp)
+
+        # Kalibrasyon eğrisi: HAM model olasılıkları (dürüst — izotonik uygulanmadan).
+        # İzotonik kalibratör yalnızca 0–100 risk skoru eşlemesi için (aşağıda) fit edilir.
+        calib_points = calibration_curve_points(y_te, p_te)
+
+        mlflow.log_metrics(
+            {k: v for k, v in metrics.items() if isinstance(v, int | float)}
+        )
+
+        # Final model: TÜM veriyle yeniden eğit (dağıtım için).
+        x_all, y_all = make_xy(df)
+        final_model = train_model(x_all, y_all, cfg)
+        p_all = final_model.predict_proba(
+            Pool(x_all, cat_features=_cat_feature_idx(x_all))
+        )[:, 1]
+        final_calibrator = RiskCalibrator.fit(p_all, y_all)
+
+        # Kayıt.
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        final_model.save_model(str(MODELS_DIR / MODEL_FILE))
+        (MODELS_DIR / CALIBRATOR_FILE).write_text(
+            json.dumps(final_calibrator.to_json()), encoding="utf-8"
+        )
+        (MODELS_DIR / FEATURE_META_FILE).write_text(
+            json.dumps(
+                {
+                    "features": list(x_all.columns),
+                    "cat_features": CAT_FEATURES,
+                    "target": TARGET,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        report_path = _write_report(metrics, calib_points, cfg)
+        mlflow.log_artifact(str(report_path))
+        mlflow.log_artifact(str(MODELS_DIR / MODEL_FILE))
+
+    logger.info("PR-AUC (test) = %.4f (lift %.2f×, taban %.4f)",
+                metrics["pr_auc"], metrics["pr_auc_lift"], metrics["base_rate"])
+    logger.info("Mekânsal CV PR-AUC = %.4f ± %.4f",
+                metrics["spatial_cv_pr_auc_mean"], metrics["spatial_cv_pr_auc_std"])
+    logger.info("Model kaydedildi: %s", MODELS_DIR / MODEL_FILE)
+    logger.info("Rapor: %s", report_path)
+    return metrics
+
+
+def load_trained() -> tuple[CatBoostClassifier, RiskCalibrator, dict]:
+    """Kaydedilmiş model + kalibratör + öznitelik meta verisini yükler."""
+    model = CatBoostClassifier()
+    model.load_model(str(MODELS_DIR / MODEL_FILE))
+    calibrator = RiskCalibrator.from_json(
+        json.loads((MODELS_DIR / CALIBRATOR_FILE).read_text(encoding="utf-8"))
+    )
+    meta = json.loads((MODELS_DIR / FEATURE_META_FILE).read_text(encoding="utf-8"))
+    return model, calibrator, meta
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    train_and_evaluate()

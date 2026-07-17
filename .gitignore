@@ -27,10 +27,11 @@ mlruns/
 cache/
 
 # Model ağırlıkları / artifactları (make train ile üretilir)
+# NOT: yalnızca repo-kökündeki models/ dizini (src/roadrisk/models/ paketi DEĞİL).
 *.cbm
 *.pt
 *.pth
-models/
+/models/
 
 # OS / editör
 .DS_Store
