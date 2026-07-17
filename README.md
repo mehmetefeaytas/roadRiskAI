@@ -57,6 +57,21 @@ make web        # Faz 8: arayüz (http://127.0.0.1:5500)
 
 Diğer: `make lint`, `make test`, `make format`, `make clean`, `make help`.
 
+## Bilinen kısıtlar
+
+- **"Gerçek zamanlı" simüledir:** akış altyapısı (Kafka/Spark/Triton) yok; geçmiş veri
+  replay ile taklit edilir. Bilinçli mühendislik tercihi, UI + burada etiketli.
+- **Veri penceresi 2023-06'da biter:** CCRS SF raporlaması bu tarihe kadar tam; sonrası
+  eksik (raporlama gecikmesi). Model bu tam-veri penceresiyle sınırlıdır.
+- **`visibility` yok:** Open-Meteo arşivi (ERA5) bu değişkeni döndürmez; modelden çıkarıldı
+  (uydurulmadı). Brief'teki "görüş 50 m'ye düştü" gibi örnekler bu demoda yer almaz.
+- **Baseline gücü mütevazı:** segment-saat düzeyinde nadir kaza tahmini doğası gereği zordur
+  (PR-AUC ~0,21, ~1,3× lift). Değer mutlak sınıflandırmada değil; göreli risk sıralaması,
+  açıklanabilirlik, propagasyon ve rota kararında.
+- **Risk skoru göreli indekstir:** negatif örnekleme priorine göre 0–100'e kalibre; mutlak
+  saatlik kaza olasılığı değildir (ısı haritası/sıralama için doğru).
+- **STGNN alt-graf ölçeğinde:** Colab bütçesi için merkez koridor (6.725 segment, günlük).
+
 ## Bölge değiştirme
 
 `config/config.yaml` içinde `place`, `bbox` ve tarih aralığını güncelleyin — pipeline geri kalanı
@@ -96,4 +111,4 @@ bölgeden bağımsızdır.
 - [x] **Faz 8** — Frontend (Türkçe, Leaflet + replay)
   - Kontrol-odası estetiği (koyu tema, indigo kroma, yeşil→kırmızı risk rampası), tümüyle **Türkçe**.
   - 4 özellik canlı API'ye karşı doğrulandı: risk ısı haritası, zaman kaydırıcısı replay, segment→SHAP açıklama kartı, en hızlı vs en güvenli rota + trade-off.
-- [ ] **Faz 9** — Dokümantasyon & demo cilası
+- [x] **Faz 9** — Dokümantasyon & demo cilası (README, `DEMO_SCRIPT.md`, `Dockerfile`)
