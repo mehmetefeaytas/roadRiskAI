@@ -111,10 +111,14 @@ async def lifespan(app: FastAPI):
         stgnn = None
     # Suç indeksi (opsiyonel — parquet yoksa None; katman kapalı).
     crime = CrimeIndex.load(cfg) if cfg.crime is not None else None
+    # KSI (şiddet-ağırlıklı) öncelik modeli (opsiyonel).
+    from roadrisk.models.ksi import KsiService
+
+    ksi = KsiService.load(svc, cfg)
 
     _state.update(
         cfg=cfg, svc=svc, graph=graph, segments=segments, centroids=centroids,
-        weather=wx_hourly, stgnn=stgnn, crime=crime,
+        weather=wx_hourly, stgnn=stgnn, crime=crime, ksi=ksi,
     )
     logger.info(
         "Servis hazır: %d segment. STGNN: %s, suç katmanı: %s",
@@ -348,6 +352,47 @@ def hotspots(
         if r.segment_id in cen
     ]
     return {"t": ts.isoformat(), "hotspots": items}
+
+
+_PRIORITY_CACHE: OrderedDict[str, dict] = OrderedDict()
+
+
+@app.get("/priority")
+def priority_endpoint(
+    t: datetime = Query(...),
+    n: int = Query(20, ge=1, le=100),
+) -> dict:
+    """Belediye Top-N öncelik listesi (KSI-ağırlıklı + emerging + önlemler).
+
+    Önlemler kural tabanlıdır ve `source: "rule_based"` etiketi taşır
+    (model çıktısı DEĞİL — UI aynı etiketi gösterir).
+    """
+    from roadrisk.product import priority as priority_mod
+
+    ts, mode = _resolve_time(t)
+    key = f"{ts.isoformat()}|{n}"
+    if key in _PRIORITY_CACHE:
+        _PRIORITY_CACHE.move_to_end(key)
+        return _PRIORITY_CACHE[key]
+    payload = priority_mod.top_priorities(
+        _state["svc"], _state.get("ksi"), ts, n=n, centroids=_state["centroids"]
+    )
+    payload["mode"] = mode
+    _PRIORITY_CACHE[key] = payload
+    if len(_PRIORITY_CACHE) > 16:
+        _PRIORITY_CACHE.popitem(last=False)
+    return payload
+
+
+@app.get("/backtest/summary")
+def backtest_summary() -> dict:
+    """Backtest sonuçları (model vs klasik hotspot). Yoksa 404 + yönerge."""
+    from roadrisk.product.report import REPORTS_DIR
+
+    path = REPORTS_DIR / "backtest.json"
+    if not path.exists():
+        raise HTTPException(404, "Backtest raporu yok — önce `make backtest`.")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @app.post("/route", response_model=schemas.RouteResponse)

@@ -41,6 +41,12 @@ train:  ## Faz 3: CatBoost baseline eğit
 train-ksi:  ## KSI (şiddet-ağırlıklı) öncelik modelini eğit
 	$(PY) -m roadrisk.models.ksi
 
+backtest:  ## Rolling-origin backtest: model vs klasik hotspot
+	$(PY) -m roadrisk.models.backtest
+
+report:  ## Haftalık belediye brifingi üret (HTML)
+	$(PY) -m roadrisk.product.report
+
 serve:  ## Faz 6: FastAPI sunucusu
 	uv run uvicorn roadrisk.api.main:app --reload --host 127.0.0.1 --port 8000
 
