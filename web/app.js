@@ -67,6 +67,8 @@
 
     document.querySelector(".brand .sub").textContent =
       reg.name.split(",")[0].toUpperCase();
+    // Bölgeye özgü yerel pmtiles varsa geç; yoksa raster zincirine dön.
+    if (!(await window.RR.tryLocalBasemap(key))) window.RR.mountBasemap(0);
     window.RR.map.flyToBounds(
       [[reg.bbox.south, reg.bbox.west], [reg.bbox.north, reg.bbox.east]]
     );
@@ -122,6 +124,10 @@
         sel.addEventListener("change", () => setRegion(sel.value, regs.primary));
       }
     } catch (e) { /* /regions yoksa tek bölge */ }
+
+    // Yerel PMTiles basemap dene (varsa dış tile bağımlılığı biter).
+    const primarySlug = (state.regions.find(rg => rg.primary) || {}).key || "san_francisco";
+    window.RR.tryLocalBasemap(primarySlug);
 
     const initial = window.location.hash === "#fleet" ? "fleet" : "city";
     setMode(initial);

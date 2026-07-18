@@ -35,6 +35,16 @@ data:  ## Faz 1: kaza + yol + hava + suç (SFPD) verisini indir
 update:  ## Canlı veri güncelleme (suç/hava artımlı + CCRS kontrol)
 	$(PY) -m roadrisk.data.update
 
+# pmtiles CLI gerekir: https://github.com/protomaps/go-pmtiles/releases
+# Bölge bbox'ları config/regions/*.yaml ile aynıdır; dosyalar commit EDİLMEZ.
+tiles:  ## Yerel PMTiles basemap arşivlerini üret (offline harita)
+	mkdir -p web/tiles
+	pmtiles extract https://build.protomaps.com/20260717.pmtiles web/tiles/san_francisco.pmtiles --bbox=-122.527,37.703,-122.348,37.833
+	pmtiles extract https://build.protomaps.com/20260717.pmtiles web/tiles/los_angeles.pmtiles --bbox=-118.290,34.010,-118.200,34.077
+	pmtiles extract https://build.protomaps.com/20260717.pmtiles web/tiles/oakland.pmtiles --bbox=-122.310,37.770,-122.220,37.850
+	pmtiles extract https://build.protomaps.com/20260717.pmtiles web/tiles/sacramento.pmtiles --bbox=-121.560,38.520,-121.400,38.620
+	pmtiles extract https://build.protomaps.com/20260717.pmtiles web/tiles/san_jose.pmtiles --bbox=-121.940,37.280,-121.820,37.380
+
 features:  ## Faz 2: map-matching + modelleme tablosu
 	$(PY) -m roadrisk.features.build_table
 

@@ -139,6 +139,28 @@ function mountBasemap(i) {
   });
 }
 mountBasemap(0);
+
+/* Yerel PMTiles basemap: API'nin /tiles/<slug>.pmtiles arşivi varsa dış tile
+   sağlayıcılarına HİÇ çıkılmaz (tam çevrimdışı harita). Yoksa/başarısızsa
+   mevcut raster zinciri (OSM→Esri→Carto) devrede kalır. */
+async function tryLocalBasemap(slug) {
+  if (typeof protomapsL === "undefined") return false;
+  const url = `${API}/tiles/${slug}.pmtiles`;
+  try {
+    const h = await fetch(url, { method: "HEAD" });
+    if (!h.ok) return false;
+  } catch (e) { return false; }
+  try {
+    const layer = protomapsL.leafletLayer({
+      url, flavor: "light",
+      attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a> · <a href="https://protomaps.com">Protomaps</a> (yerel)',
+    });
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseLayer = layer.addTo(map);
+    return true;
+  } catch (e) { return false; }
+}
+
 map.createPane("crimePane"); map.getPane("crimePane").style.zIndex = 640;
 map.createPane("routes"); map.getPane("routes").style.zIndex = 650;
 
@@ -513,5 +535,5 @@ window.RR = {
   API, state, bus, map, el, riskColor, crimeColor,
   isoNow, dateNow, isoAt, tw, toast, jget, jpost, withRegion,
   refreshSegments, refreshWeather, selectSegment, focusSegment, clearFocus,
-  resetForRegion, paintTime, onTimeChanged, slider,
+  resetForRegion, paintTime, onTimeChanged, slider, tryLocalBasemap, mountBasemap,
 };

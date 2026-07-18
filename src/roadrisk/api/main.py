@@ -224,6 +224,17 @@ from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
+# Yerel PMTiles basemap arşivleri (web/tiles/<slug>.pmtiles — `make tiles`).
+# StaticFiles Range isteklerini destekler (pmtiles istemcisinin şartı);
+# dizin yoksa mount atlanır (raster fallback zinciri devrededir).
+from pathlib import Path as _Path  # noqa: E402
+
+from starlette.staticfiles import StaticFiles  # noqa: E402
+
+_TILES_DIR = _Path(__file__).resolve().parents[3] / "web" / "tiles"
+if _TILES_DIR.exists():
+    app.mount("/tiles", StaticFiles(directory=str(_TILES_DIR)), name="tiles")
+
 
 @app.get("/health", response_model=schemas.HealthResponse)
 def health(region: str | None = Query(None)) -> schemas.HealthResponse:

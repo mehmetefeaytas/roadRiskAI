@@ -136,15 +136,16 @@ arayüzde üst şeritte bölge seçici belirir, `GET /regions` yetenekleri liste
 Suç katmanı **sağlayıcı-parametriktir** (`crime.field_map`): her şehrin açık veri şeması
 farklı olsa da aynı indeks pipeline'ı çalışır. Doğrulanmış kaynaklar (hepsi loginsiz Socrata):
 
-| Bölge | Kaynak | Pencere kaydı | Şema farkı |
+| Bölge | Suç kaynağı | Pencere kaydı | Şema farkı |
 |---|---|---|---|
-| San Francisco | SFPD `wg3w-h783` | 324.216 → ağırlıklı 163.617 | tek datetime + düz lat/lon |
-| Los Angeles (Downtown) | LAPD `2nrs-mtv8` | 98.156 → ağırlıklı 57.399 | `date_occ` + `time_occ` (HHMM) |
-| Oakland (hazır config) | CrimeWatch `ppgh-7dqv` | 171.919 | GeoJSON Point (`location`) |
+| San Francisco | SFPD Socrata `wg3w-h783` | 324.216 → ağırlıklı 163.617 | tek datetime + düz lat/lon |
+| Los Angeles (Downtown) | LAPD Socrata `2nrs-mtv8` | 98.156 → ağırlıklı 57.399 | `date_occ` + `time_occ` (HHMM) |
+| Oakland (Merkez) | CrimeWatch Socrata `ppgh-7dqv` | 171.919 | GeoJSON Point (`location`) |
+| Sacramento (Merkez) | **ArcGIS FeatureServer** (yıllık katmanlar) | 201.076 → ağırlıklı 31.540 | epoch dışı str datetime; kayıtların ~%43'ü kaynakta geometrisiz (etiketli) |
+| San Jose (Merkez) | — (dürüstçe kapalı) | — | SJPD nokta koordinatı YAYINLAMAZ (yalnız adres-blok); uydurma koordinat üretilmez |
 
-LA suç indeksi kuruludur (`data/la/processed/crime_index.parquet`); Oakland tek komutla
-koşulabilir (`config/regions/oakland.yaml` başlığındaki yönerge). San Jose portalı bu
-ağdan 403 döndürüyor (gerekirse VPN); Sacramento ArcGIS tabanlı (Socrata değil, v3 adayı).
+Beş bölgenin tümü eğitilmiş modellerle servis edilir (`/regions`); San Jose kaza-riski
+bölgesidir (suç katmanı kapalı, arayüzde düğme gizlenir).
 
 ## Performans notları
 
@@ -153,7 +154,10 @@ ağdan 403 döndürüyor (gerekirse VPN); Sacramento ArcGIS tabanlı (Socrata de
   maskesiyle; sıcak saat isteği ~0,3 s.
 - Harita **canvas renderer** kullanır (27 bin SVG DOM düğümü yerine tek canvas) +
   %30 tamponlu bbox ve 250 ms debounce: küçük pan/zoom'lar hiç istek üretmez.
-- Saatlik skor önbelleği (64 saat) rota/hotspot/öncelik uçlarınca paylaşılır.
+- Saatlik skor önbelleği (64 saat, bölge-başına) rota/hotspot/öncelik uçlarınca paylaşılır.
+- **Yerel PMTiles basemap** (`make tiles` → `web/tiles/<bölge>.pmtiles`, bölge başına
+  ~6-13 MB): varsa harita dış tile sağlayıcısına HİÇ çıkmaz (tam çevrimdışı);
+  yoksa raster zinciri (OSM→Esri→Carto) devrededir. Atıf: © OpenStreetMap · Protomaps.
 
 ## Canlı veri otomasyonu
 

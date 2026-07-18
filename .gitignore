@@ -52,3 +52,4 @@ _colab_upload/
 data/la/
 models/la/
 models/*.grid.npz
+web/tiles/

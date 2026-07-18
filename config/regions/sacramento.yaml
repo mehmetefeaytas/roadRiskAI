@@ -15,6 +15,11 @@ bbox:
 
 models_dir: "models/sacramento"
 
+# Optuna araması bu bölgede kapalı: 51k satırlık tabloda 30 trial ~50 dk
+# sürüyor (trial başına ~105 sn ölçüldü, 25 dk bütçesini aşar).
+model:
+  optuna_trials: 0
+
 paths:
   raw: "data/sacramento/raw"
   interim: "data/sacramento/interim"
