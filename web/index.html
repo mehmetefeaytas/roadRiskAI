@@ -412,6 +412,15 @@
         </table>
         <p class="note">Zaman/yakıt birim fiyatları config'te açık <b>varsayımlardır</b>;
           kaza riski gerçek modelden, suç riski SFPD tarihsel indeksinden gelir.</p>
+        <div class="btnrow" style="margin-top:10px">
+          <button class="action" id="altGo">Alternatifleri getir</button>
+        </div>
+        <div id="altBox" hidden>
+          <div class="cap">Pareto alternatifleri (operasyon $ ↔ güvenlik $)</div>
+          <div class="rows" id="altRows"></div>
+          <p class="note">Ağırlıklı-toplam taraması — cephenin dışbükey kısmı
+            (yanıttaki <span style="font-family:var(--mono)">method</span> beyanı).</p>
+        </div>
         <div class="cap">Rota üzerindeki en riskli segmentler</div>
         <div class="rows" id="routeSegs"></div>
       </div>
@@ -453,9 +462,9 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=4"></script>
-  <script src="js/city.js?v=4"></script>
-  <script src="js/fleet.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="js/common.js?v=5"></script>
+  <script src="js/city.js?v=5"></script>
+  <script src="js/fleet.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

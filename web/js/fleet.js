@@ -75,6 +75,7 @@
   document.getElementById("routeReset").addEventListener("click", () => {
     state.origin = state.dest = null; state.armed = "origin"; clearRoutes();
     window.RR.clearFocus();
+    if (typeof clearAlts === "function") clearAlts();
     document.getElementById("tradeoff").classList.remove("show");
     document.getElementById("departChart").hidden = true;
     renderPoints();
@@ -164,6 +165,88 @@
       });
       box.appendChild(row);
     });
+  }
+
+  /* --- Pareto alternatifleri --- */
+  let altLayers = [];
+  function clearAlts() {
+    altLayers.forEach(l => map.removeLayer(l));
+    altLayers = [];
+    document.getElementById("altBox").hidden = true;
+    document.querySelector("#altRows").replaceChildren();
+  }
+  document.getElementById("altGo").addEventListener("click", async () => {
+    if (!(state.origin && state.dest)) return;
+    const btn = document.getElementById("altGo");
+    btn.disabled = true; btn.textContent = "Hesaplanıyor…";
+    let res;
+    try {
+      res = await jpost(`${API}/route/alternatives`, {
+        origin: { lat: state.origin[0], lng: state.origin[1] },
+        dest: { lat: state.dest[0], lng: state.dest[1] },
+        t: isoNow(), persona: state.persona,
+      });
+    } catch (e) { toast("Alternatifler alınamadı."); btn.disabled = false; btn.textContent = "Alternatifleri getir"; return; }
+    btn.disabled = false; btn.textContent = "Alternatifleri getir";
+    renderAlternatives(res);
+  });
+
+  const ALT_COLORS = ["#0E7A54", "#4F46E5", "#B45309", "#BE185D"];
+  function renderAlternatives(res) {
+    clearAlts();
+    const box = document.getElementById("altRows");
+    const letters = "ABCD";
+    res.alternatives.forEach((alt, i) => {
+      const color = ALT_COLORS[i % ALT_COLORS.length];
+      const line = L.polyline(alt.coordinates, {
+        pane: "routes", color, weight: i === res.recommended_index ? 6 : 3,
+        opacity: i === res.recommended_index ? 0.95 : 0.45,
+      }).addTo(map);
+      altLayers.push(line);
+
+      const row = el("div", "lrow");
+      const chip = el("div", "chip", letters[i] || String(i));
+      chip.style.background = color;
+      const meta = el("div", "meta");
+      const rec = i === res.recommended_index ? " · önerilen" : "";
+      meta.append(
+        el("div", "id", `${alt.time_min.toFixed(1)} dk · ops $${alt.ops_usd.toFixed(2)} · güvenlik $${alt.safety_usd.toFixed(2)}${rec}`),
+        el("div", "sub", `α=${alt.alpha} · kaza ort ${alt.mean_risk.toFixed(0)} · suç ort ${alt.mean_crime_risk.toFixed(0)}`),
+      );
+      row.append(chip, meta);
+      row.addEventListener("click", () => {
+        altLayers.forEach((l, k) => l.setStyle({
+          weight: k === i ? 6 : 3, opacity: k === i ? 0.95 : 0.45,
+        }));
+        map.fitBounds(line.getBounds(), { padding: [60, 60] });
+        renderCosts(null, null);            // tabloyu bu alternatife çevir
+        renderCostsSingle(alt);
+      });
+      box.appendChild(row);
+    });
+    document.getElementById("altBox").hidden = false;
+    if (res.alternatives.length && altLayers.length) {
+      map.fitBounds(altLayers[res.recommended_index].getBounds(), { padding: [60, 60] });
+    }
+  }
+  function renderCostsSingle(alt) {
+    // Maliyet dökümü tablosunu seçilen alternatifin kalemleriyle doldur.
+    const tbody = document.querySelector("#costTable tbody");
+    tbody.replaceChildren();
+    if (!alt.costs) return;
+    const rows = [["Zaman", "time_usd"], ["Yakıt", "fuel_usd"],
+                  ["Kaza riski", "crash_usd"], ["Suç riski", "crime_usd"]];
+    rows.forEach(([label, key]) => {
+      const tr = el("tr");
+      tr.append(el("td", null, label),
+                el("td", null, "—"),
+                el("td", key === "crime_usd" ? "crime" : null, "$" + alt.costs[key].toFixed(2)));
+      tbody.appendChild(tr);
+    });
+    const tr = el("tr", "total");
+    tr.append(el("td", null, "Toplam"), el("td", null, "—"),
+              el("td", null, "$" + alt.costs.total_usd.toFixed(2)));
+    tbody.appendChild(tr);
   }
 
   /* --- kalkış saati taraması --- */

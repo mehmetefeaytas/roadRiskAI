@@ -533,6 +533,37 @@ def route(req: schemas.RouteRequest) -> schemas.RouteResponse:
     return schemas.RouteResponse(**result)
 
 
+@app.post("/route/alternatives", response_model=schemas.AlternativesResponse)
+def route_alternatives(req: schemas.RouteRequest) -> schemas.AlternativesResponse:
+    """Pareto rota alternatifleri: operasyon($) vs güvenlik($) cephesi.
+
+    `persona` ZORUNLUDUR. Ağırlıklı-toplam taraması (α ∈ 0.25..4) — cephenin
+    dışbükey kısmı; yanıt `method` alanıyla bunu beyan eder.
+    """
+    from roadrisk.routing import cost_model
+
+    if req.persona is None:
+        raise HTTPException(422, "Alternatifler için persona zorunludur.")
+    try:
+        persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+    except KeyError as err:
+        raise HTTPException(422, str(err)) from err
+    ts, mode = _resolve_time(req.t)
+    scored = _scored(ts)
+    risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+    result = safe_route.pareto_routes(
+        _state["svc"], _state["graph"],
+        origin=(req.origin.lat, req.origin.lng),
+        dest=(req.dest.lat, req.dest.lng),
+        t=ts, persona=persona,
+        crime=_state.get("crime"), risk_map=risk_map,
+    )
+    if result is None:
+        raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
+    result["mode"] = mode
+    return schemas.AlternativesResponse(**result)
+
+
 @app.post("/route/departure_scan", response_model=schemas.DepartureScanResponse)
 def departure_scan(req: schemas.DepartureScanRequest) -> schemas.DepartureScanResponse:
     """Kalkış saati taraması: pencere içindeki her adımda rota metrikleri.

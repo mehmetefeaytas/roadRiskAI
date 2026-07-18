@@ -342,6 +342,91 @@ def compute_routes(
     return result
 
 
+#: Pareto taraması ağırlıkları: cost_α = operasyon($) + α · güvenlik($).
+PARETO_ALPHAS = (0.25, 0.5, 1.0, 2.0, 4.0)
+
+
+def pareto_routes(
+    svc: RiskService,
+    graph: nx.MultiDiGraph,
+    origin: tuple[float, float],
+    dest: tuple[float, float],
+    t: pd.Timestamp,
+    persona: cost_model.PersonaParams,
+    crime: CrimeIndex | None = None,
+    risk_map: dict[str, int] | None = None,
+    alphas: tuple[float, ...] = PARETO_ALPHAS,
+) -> dict | None:
+    """İki-amaçlı Pareto cephesi: operasyon maliyeti vs güvenlik maliyeti.
+
+    Amaçlar (USD, persona parametreleriyle):
+      * ``ops_usd``    = zaman + yakıt
+      * ``safety_usd`` = λ·kaza + μ·suç maruziyeti
+
+    Her α için ``w = ops + α·safety`` ağırlıklı Dijkstra koşulur (ağırlıklı-toplam
+    taraması); tekil yollar toplanır, DOMİNE edilenler elenir (başka bir yol her
+    iki eksende de daha iyi/eşit ve birinde kesin iyi ise). ``recommended_index``
+    α=1 yolunun (persona'nın kendi dengesi) cephedeki konumudur.
+
+    Not: Ağırlıklı-toplam taraması cephenin yalnız DIŞBÜKEY kısmını bulur —
+    bu bilinçli bir yaklaşımdır (tam cephe hesabı demo bütçesi dışı) ve API
+    yanıtında `method: "weighted_sum_scan"` ile beyan edilir.
+    """
+    import osmnx as ox
+
+    annotate_risk(graph, svc, t, crime=crime, persona=persona, risk_map=risk_map)
+    # Kenar başına iki bileşen bir kez hesaplanır; α taraması yalnız ağırlık atar.
+    for _u, _v, data in graph.edges(data=True):
+        bd = cost_model.cost_breakdown(
+            float(data.get("travel_time", 0.0)), float(data.get("length", 0.0)),
+            data.get("risk_score", 0), data.get("crime_risk", 0), persona,
+        )
+        data["_ops"] = bd["time_usd"] + bd["fuel_usd"]
+        data["_safety"] = bd["crash_usd"] + bd["crime_usd"]
+
+    o_node = ox.distance.nearest_nodes(graph, X=origin[1], Y=origin[0])
+    d_node = ox.distance.nearest_nodes(graph, X=dest[1], Y=dest[0])
+
+    paths: dict[tuple, float] = {}
+    for alpha in alphas:
+        for _u, _v, data in graph.edges(data=True):
+            data["_w"] = max(data["_ops"] + alpha * data["_safety"], cost_model.MIN_EDGE_COST)
+        try:
+            path = tuple(nx.shortest_path(graph, o_node, d_node, weight="_w"))
+        except nx.NetworkXNoPath:
+            return None
+        if path not in paths:
+            paths[path] = alpha  # bu yolu üreten İLK (en operasyon-yanlı) α
+
+    alts = []
+    for path, alpha in paths.items():
+        leg = _summarize_path(graph, list(path), "_w", persona=persona)
+        costs = leg["costs"]
+        leg["alpha"] = alpha
+        leg["ops_usd"] = round(costs["time_usd"] + costs["fuel_usd"], 2)
+        leg["safety_usd"] = round(costs["crash_usd"] + costs["crime_usd"], 2)
+        alts.append(leg)
+
+    # Domine eleme: (ops, safety) ikilisinde kesin kötüleri at.
+    non_dom = [
+        a for a in alts
+        if not any(
+            (b["ops_usd"] <= a["ops_usd"] and b["safety_usd"] <= a["safety_usd"]
+             and (b["ops_usd"] < a["ops_usd"] or b["safety_usd"] < a["safety_usd"]))
+            for b in alts if b is not a
+        )
+    ]
+    non_dom.sort(key=lambda a: a["ops_usd"])
+    # Önerilen: α=1'e en yakın α ile üretilmiş alternatif.
+    rec = min(range(len(non_dom)), key=lambda i: abs(non_dom[i]["alpha"] - 1.0))
+    return {
+        "alternatives": non_dom,
+        "recommended_index": rec,
+        "method": "weighted_sum_scan",
+        "alphas": list(alphas),
+    }
+
+
 if __name__ == "__main__":
     import pandas as pd
 

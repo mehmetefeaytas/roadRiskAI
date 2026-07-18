@@ -124,6 +124,22 @@ class WeatherResponse(BaseModel):
     weather_code: float | None = None
 
 
+class AlternativeLeg(RouteLeg):
+    """Pareto alternatifi: RouteLeg + iki-amaç değerleri."""
+
+    alpha: float
+    ops_usd: float      # zaman + yakıt
+    safety_usd: float   # λ·kaza + μ·suç
+
+
+class AlternativesResponse(BaseModel):
+    alternatives: list[AlternativeLeg]
+    recommended_index: int
+    method: str  # weighted_sum_scan — dışbükey cephe (beyan)
+    alphas: list[float]
+    mode: str = "replay"
+
+
 class DepartureScanRequest(BaseModel):
     origin: LatLng
     dest: LatLng

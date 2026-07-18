@@ -239,3 +239,35 @@ def test_compute_routes_real_graph(real_service_and_graph) -> None:
     assert routes["summary"]["risk_reduction_pct"] >= 0
     # En güvenli rota, riske en az maruz kalan olmalı.
     assert routes["safest"]["risk_exposure"] <= routes["fastest"]["risk_exposure"]
+
+
+def test_pareto_cephe_monotonlugu_ve_domine_eleme() -> None:
+    """α arttıkça güvenlik maliyeti artmamalı; domine yol cepheye girmemeli."""
+    from roadrisk.routing.safe_route import pareto_routes
+
+    g = _diamond_graph()
+    svc = _FakeSvc(cfg=_FakeCfg(lambda_risk=3.0), risk_map=_RISK_MAP)
+    crime = _FakeCrime(_CRIME_MAP)
+    persona = _persona(mu=6.0, lam=3.0)
+    res = pareto_routes(
+        svc, g, (37.770, -122.40), (37.790, -122.40), _T,
+        persona=persona, crime=crime,
+    )
+    assert res is not None
+    alts = res["alternatives"]
+    assert 1 <= len(alts) <= 2  # elmas grafda en çok 2 tekil yol
+    # Cephe ops'a göre sıralı; güvenlik ters yönde monoton (Pareto tanımı).
+    for a, b in zip(alts, alts[1:], strict=False):
+        assert a["ops_usd"] <= b["ops_usd"]
+        assert a["safety_usd"] >= b["safety_usd"]
+    # Domine eleme: hiçbir alternatif bir diğerine iki eksende de kaybetmez.
+    for a in alts:
+        for b in alts:
+            if a is b:
+                continue
+            assert not (b["ops_usd"] <= a["ops_usd"]
+                        and b["safety_usd"] <= a["safety_usd"]
+                        and (b["ops_usd"] < a["ops_usd"]
+                             or b["safety_usd"] < a["safety_usd"]))
+    assert 0 <= res["recommended_index"] < len(alts)
+    assert res["method"] == "weighted_sum_scan"
