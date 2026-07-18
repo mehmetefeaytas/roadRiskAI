@@ -164,6 +164,23 @@ bu "veri yok" demektir, "güvenli" değil. Not `/crime/meta.coverage_note` ile A
 beyan edilir ve arayüzde gösterilir. LA doğu sınırı bilinçli olarak Indiana St'te
 tutuldu: ötesi (East LA) LAPD değil LASD yetki alanıdır.
 
+**Banliyö suç verisi araştırması (2026-07-18, sonuç: eklenMEDİ — dürüst gerekçe):**
+Genişletilen banliyölerin (Daly City, Colma, Brisbane, South San Francisco, San Bruno
+ve LA'daki Vernon cebi) polis teşkilatları için suç kaynakları tek tek araştırıldı.
+Bulgular:
+- **San Bruno, Daly City, Brisbane, Colma, SMC Sheriff** → hepsi **CitizenRIMS** canlı
+  şeffaflık portalı. Koordinatlı gerçek olay verisi var, ama retention yalnızca
+  **~son 1,5 yıl**: San Bruno'da doğrulandı — 2025-01'den itibaren ~1500 kayıt/ay,
+  ama tüm 2023 için toplam yalnız birkaç artık kayıt (Ocak 2023 = 1). Modelleme
+  penceremiz (2021-01 → 2023-06) bu retention'dan ÖNCE kaldığı için o dönemde veri yok.
+- **South San Francisco** → yalnızca ALPR/drone şeffaflık panosu; olay-düzeyi suç verisi
+  yayınlamıyor.
+- **Vernon (LA)** → yalnızca FBI özet istatistiği; nokta koordinatı yok.
+
+Mevcut 2025-2026 banliyö verisini 2021-2023 geçmiş replay'ine katmak temporal tutarlılığı
+ve dürüstlük sözleşmesini bozardı (platformun kaza verisi dahil her şeyi 2021-2023).
+Bu nedenle bu alanlar suç katmanında "veri yok" olarak kalır (kullanıcı kararı).
+
 ## Performans notları
 
 - API yanıtları **gzip'li** (tüm-şehir GeoJSON 7,8 MB → ~0,6 MB tel üzerinde).
