@@ -53,6 +53,26 @@ class STGNNService:
         # Checkpoint hangi kapsamla eğitildiyse veri seti o kapsamla kurulur:
         # district=None → TÜM AĞ (A100 tüm-ağ koşusu), dict → o bbox.
         district = ckpt.get("district", stgnn_mod.DISTRICT)
+
+        # Grid önbelleği: tüm-ağ çıkarımı ~50 s sürer; checkpoint değişmedikçe
+        # hazır grid diskteki npz'den okunur (mtime ile eşleştirilir; pickle YOK
+        # — yalnız sayısal/unicode diziler).
+        grid_cache = ckpt_path.with_suffix(".grid.npz")
+        ckpt_mtime = ckpt_path.stat().st_mtime
+        if grid_cache.exists():
+            cached = np.load(grid_cache)
+            if float(cached["ckpt_mtime"]) == ckpt_mtime:
+                logger.info("STGNN grid önbelleği kullanılıyor: %s", grid_cache.name)
+                scope = "full" if district is None else "district"
+                dates = [str(d) for d in cached["dates"]]
+                return cls(
+                    segment_ids=[str(s) for s in cached["segment_ids"]],
+                    dates=dates,
+                    risk_grid=cached["grid"],
+                    date_index={d: i for i, d in enumerate(dates)},
+                    scope=scope,
+                )
+
         data = stgnn_mod.build_st_dataset(cfg, district=district)
         if data["segment_ids"] != ckpt["segment_ids"]:
             logger.warning(
@@ -96,6 +116,10 @@ class STGNNService:
         flat = rankdata(probs.reshape(-1), method="average") / probs.size * 100.0
         grid = flat.reshape(probs.shape).astype(np.float32)
 
+        np.savez_compressed(
+            grid_cache, grid=grid, segment_ids=np.array(data["segment_ids"]),
+            dates=np.array(data["dates"]), ckpt_mtime=ckpt_mtime,
+        )
         scope = "full" if district is None else "district"
         logger.info(
             "STGNN servisi hazır: %d segment × %d gün (%s, günlük).",

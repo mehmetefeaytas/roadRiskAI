@@ -33,3 +33,26 @@ Split: son %20 gün test (H1 2023, tam veri). Node özellikleri: statik yol + g�
 2. Colab (A100): `notebooks/04_stgnn_colab.ipynb` — küçük girdi parquet'lerini yükle
    (segments_stgnn / matched_stgnn / weather), `torch_geometric holidays catboost` kur,
    `colab_full.py`'yi çalıştır.
+
+## v3 / U2 — TÜM AĞ A100 koşusu (2026-07-18)
+
+Ölçek: **27.633 segment (tüm SF ağı)**, 264.248 komşuluk kenarı, 911 gün, günlük.
+Donanım: NVIDIA A100-SXM4-40GB. Eğitim: 150 epoch, **parçalı BPTT** (128 günlük
+parçalar, taşınan gizli durum — tek-sekans GRU 45 GB isteyip 40 GB'a sığmadığı
+için; tepe bellek 17,3 GB), bf16 autocast, ~8 dk (~521 s toplam).
+
+| Model | Test PR-AUC | Lift (taban 1,58e-04) |
+|---|---|---|
+| STGNN (GCN×2+GRU, h=48) | 0,0092 | 58,5× |
+| CatBoost (aynı 14 öznitelik) | **0,0715** | **452,3×** |
+
+**Dürüst sonuç:** İlçe ölçeğinde (6.725 seg) başa baş olan iki model, tüm ağda
+ayrıştı — CatBoost belirgin önde. Olası nedenler: (1) tüm-ağ görevinde sınıf
+dengesizliği çok daha uç (799 pozitif / 5,06M test hücresi) ve `hist_crash_30d`
+gibi tablo sinyalini ağaçlar daha iyi sömürüyor; (2) parçalı BPTT 128 günü aşan
+zamansal bağları koparıyor; (3) tek global GRU tüm segmentler için ortak dinamik
+varsayıyor. STGNN yine de servis edilir (göreli yüzdelik, propagasyon deseni
+görsel olarak değerli) ve arayüzde "STGNN — günlük, tüm ağ" etiketiyle sunulur;
+ancak sayısal üstünlük iddiası YOKTUR. Ağırlıklar bu kez eğitim biter bitmez
+indirildi (`models/stgnn_weights.pt`, district=None meta'lı); ilçe checkpoint'i
+`models/stgnn_weights_district_backup.pt` olarak saklandı.

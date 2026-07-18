@@ -51,3 +51,4 @@ _colab_upload/
 # Bölge-değişimi verileri (LA) — SF ile aynı kural: veri commit edilmez
 data/la/
 models/la/
+models/*.grid.npz
