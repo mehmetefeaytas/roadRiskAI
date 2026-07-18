@@ -719,10 +719,60 @@ def departure_scan(
         return p.total_cost_usd if p.total_cost_usd is not None else p.risk_exposure
 
     best = min(points, key=_objective)
+    unit = "maliyet ($)" if persona is not None else "risk maruziyeti"
+    first = points[0]
+    best_hh = pd.Timestamp(best.t).strftime("%H:%M")
+    first_obj, best_obj = _objective(first), _objective(best)
+    if best.t == first.t or first_obj <= best_obj:
+        recommendation = f"Seçili kalkış saati ({best_hh} UTC) taranan pencerede en düşük {unit}."
+    else:
+        pct = 100.0 * (first_obj - best_obj) / first_obj if first_obj > 0 else 0.0
+        recommendation = (
+            f"En düşük {unit} {best_hh} UTC'de; ilk saate göre %{pct:.0f} daha düşük. "
+            f"Yükü o saate kaydırmak {unit}ini azaltır."
+        )
     return schemas.DepartureScanResponse(
         points=points, best_departure=best,
         objective="total_cost_usd" if persona is not None else "risk_exposure",
+        recommendation=recommendation,
     )
+
+
+@app.post("/route/batch", response_model=schemas.BatchPlanResponse)
+def route_batch(
+    req: schemas.BatchPlanRequest,
+    response: Response,
+    region: str | None = Query(None),
+) -> schemas.BatchPlanResponse:
+    """Toplu teslimat planı: depo + N durak (≤500) risk-maliyet dengesiyle sıralanır.
+
+    Sıralama sezgiseldir (en-yakın-komşu + 2-opt); `method: "nn_2opt"` beyanı —
+    optimal tur garanti edilmez. `persona` zorunludur (USD maliyet sıralaması).
+    """
+    from roadrisk.routing import batch_plan, cost_model
+
+    r = _r(region)
+    try:
+        persona = cost_model.resolve_persona(r.cfg, req.persona)
+    except KeyError as err:
+        raise HTTPException(422, str(err)) from err
+    ts, mode = _resolve_time(req.t, r)
+    _cache_headers(response, mode)
+    scored = _scored(r, ts)
+    risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+    try:
+        result = batch_plan.plan_batch(
+            r.svc, r.graph,
+            depot=(req.depot.lat, req.depot.lng),
+            stops=[(s.lat, s.lng) for s in req.stops],
+            t=ts, persona=persona, crime=r.crime, risk_map=risk_map,
+        )
+    except ValueError as err:
+        raise HTTPException(422, str(err)) from err
+    if result is None:
+        raise HTTPException(422, "Bu nokta kümesi için tam rota kurulamadı (ulaşılamaz durak?).")
+    result["mode"] = mode
+    return schemas.BatchPlanResponse(**result)
 
 
 @app.post("/simulate", response_model=schemas.SimulateResponse)

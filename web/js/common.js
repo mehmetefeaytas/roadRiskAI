@@ -252,6 +252,12 @@ function onSegmentClick(sid, latlng) {
     if (window.RR.fleet) window.RR.fleet.renderPoints();
     return;
   }
+  // Toplu plan sekmesinde yol üstüne tıklama = depo/durak noktası.
+  if (state.mode === "fleet" && state.fleetTab === "batch" && latlng
+      && window.RR.fleet) {
+    window.RR.fleet.addBatchPoint([latlng.lat, latlng.lng]);
+    return;
+  }
   selectSegment(sid);
 }
 

@@ -186,6 +186,53 @@ class DepartureScanResponse(BaseModel):
     points: list[DeparturePoint]
     best_departure: DeparturePoint
     objective: str  # total_cost_usd | risk_exposure
+    # İnsan-okunur kalkış önerisi (gerçek skorlardan türetilir; ör.
+    # "En düşük maliyet 17:00; ilk saate göre %X daha düşük.").
+    recommendation: str | None = None
+
+
+class BatchStop(LatLng):
+    """Teslimat noktası — LatLng (opsiyonel etiket ileride eklenebilir)."""
+
+
+class BatchPlanRequest(BaseModel):
+    depot: LatLng
+    stops: list[LatLng] = Field(min_length=1, max_length=500)
+    t: datetime
+    persona: str = Field(description="Kargo profili (zorunlu — USD sıralama için).")
+
+
+class OrderedStop(BaseModel):
+    order: int          # ziyaret sırası (0 = depo)
+    stop_index: int     # orijinal listedeki 0-tabanlı indeks; depo için -1
+    lat: float
+    lng: float
+
+
+class BatchLeg(RouteLeg):
+    """Toplu plan bacağı: RouteLeg + operasyon/güvenlik USD ayrışımı."""
+
+    ops_usd: float
+    safety_usd: float
+
+
+class BatchTotal(BaseModel):
+    distance_m: float
+    time_min: float
+    ops_usd: float
+    safety_usd: float
+    total_usd: float
+
+
+class BatchPlanResponse(BaseModel):
+    ordered_stops: list[OrderedStop]
+    legs: list[BatchLeg]
+    total: BatchTotal
+    method: str = "nn_2opt"  # sezgisel — optimal tur garanti değil (beyan)
+    note: str
+    n_dijkstra: int
+    elapsed_ms: int
+    mode: str = "replay"
 
 
 class HotspotItem(BaseModel):

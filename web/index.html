@@ -434,6 +434,7 @@
   <aside class="panel" id="fleetPanel" data-active="false">
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="route">Rota</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="batch">Toplu plan</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="depart">Kalkış saati</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="fsegment">Segment</button>
     </div>
@@ -479,6 +480,28 @@
       </div>
     </section>
 
+    <section class="tabpane" data-tab="batch">
+      <p class="hint">Gün başı <b>toplu teslimat planı</b>: önce <kbd>depoya</kbd>, sonra
+        teslimat noktalarına <kbd>haritaya tıklayın</kbd>. Duraklar risk-maliyet ($)
+        dengesiyle sıralanır. Sıralama <b>sezgiseldir</b> (NN+2-opt) — optimal garanti değil.</p>
+      <div class="field"><label>Depo</label>
+        <div class="val" id="batchDepotVal">— (haritaya tıklayın)</div></div>
+      <div class="field"><label>Teslimat noktaları (<span id="batchCount">0</span>)</label>
+        <div class="rows" id="batchStopRows"></div></div>
+      <div class="btnrow">
+        <button class="action" id="batchReset">Temizle</button>
+        <button class="action primary" id="batchGo" disabled>Planla</button>
+      </div>
+      <div id="batchResult" hidden>
+        <div class="cap">Sıralı plan — toplam</div>
+        <div id="batchTotals" class="tradeoff show" style="margin-top:8px"></div>
+        <div class="cap" style="margin-top:10px">Ziyaret sırası</div>
+        <div class="rows" id="batchOrderRows"></div>
+        <p class="note">Sıralama sezgiseldir (en-yakın-komşu + 2-opt); optimal tur garanti
+          edilmez. USD birim fiyatları config'te açık varsayımdır, risk gerçek modelden.</p>
+      </div>
+    </section>
+
     <section class="tabpane" data-tab="depart">
       <p class="hint">Aynı rota için <b>kalkış saatini tarar</b>: hangi saatte yola çıkmak toplam
         maliyeti/riski düşürür? Önce Rota sekmesinden iki nokta seçin.</p>
@@ -517,9 +540,9 @@
   <!-- Yerel PMTiles basemap (opsiyonel; yüklenemezse raster zincirine düşülür) -->
   <script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=8"></script>
-  <script src="js/city.js?v=8"></script>
-  <script src="js/fleet.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <script src="js/common.js?v=9"></script>
+  <script src="js/city.js?v=9"></script>
+  <script src="js/fleet.js?v=9"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

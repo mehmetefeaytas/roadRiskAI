@@ -17,6 +17,7 @@
     panel.querySelectorAll(".tabpane").forEach(p =>
       { p.dataset.active = String(p.dataset.tab === name); });
     if (name === "fsegment") mountSegmentCard();
+    if (name === "batch") renderBatch();
     renderPoints();
   }
   panel.querySelectorAll(".tab").forEach(t =>
@@ -60,11 +61,14 @@
     document.getElementById("departGo").disabled = !ready;
   }
   map.on("click", e => {
-    if (!(state.mode === "fleet" && state.fleetTab === "route")) return;
     const p = [e.latlng.lat, e.latlng.lng];
-    if (state.armed === "origin") { state.origin = p; state.armed = "dest"; }
-    else { state.dest = p; state.armed = "origin"; }
-    renderPoints();
+    if (state.mode === "fleet" && state.fleetTab === "route") {
+      if (state.armed === "origin") { state.origin = p; state.armed = "dest"; }
+      else { state.dest = p; state.armed = "origin"; }
+      renderPoints();
+    } else if (state.mode === "fleet" && state.fleetTab === "batch") {
+      addBatchPoint(p);
+    }
   });
 
   function clearRoutes(restore = true) {
@@ -299,19 +303,137 @@
       svg.appendChild(t);
     });
     const best = res.best_departure;
-    const first = pts[0];
-    const firstV = vals[0], bestV = vals[bestI];
-    const savePct = firstV > 0 ? (100 * (firstV - bestV) / firstV) : 0;
     const hh = t => String(new Date(t).getUTCHours()).padStart(2, "0") + ":00";
-    document.getElementById("bestSlot").replaceChildren();
     const slot = document.getElementById("bestSlot");
+    slot.replaceChildren();
     slot.append(el("span", null, "En iyi kalkış: "));
     slot.append(el("b", null, hh(best.t) + " UTC"));
-    slot.append(el("span", null,
-      ` — ${hh(first.t)} yerine kalkmak toplam maliyeti %${savePct.toFixed(1)} azaltır ` +
-      `(${best.mode === "forecast" ? "tahmin havası" : "replay"}).`));
+    // Sunucudan gelen insan-okunur öneri (gerçek skorlardan türetilir).
+    if (res.recommendation) {
+      slot.append(el("div", "note", res.recommendation));
+    }
     wrap.hidden = false;
   }
 
-  window.RR.fleet = { setTab, computeRoute, renderPoints, clearRoutes };
+  /* --- Toplu teslimat planı (NN + 2-opt sezgiseli) --- */
+  let batchDepot = null, batchStops = [], batchLayers = [];
+
+  function pt2latlng(p) { return `${p[0].toFixed(4)}, ${p[1].toFixed(4)}`; }
+
+  function addBatchPoint(p) {
+    if (!batchDepot) batchDepot = p;
+    else batchStops.push(p);
+    renderBatch();
+  }
+
+  function clearBatchLayers() {
+    batchLayers.forEach(l => map.removeLayer(l));
+    batchLayers = [];
+  }
+
+  function renderBatch() {
+    document.getElementById("batchDepotVal").textContent =
+      batchDepot ? pt2latlng(batchDepot) : "— (haritaya tıklayın)";
+    document.getElementById("batchCount").textContent = String(batchStops.length);
+    const box = document.getElementById("batchStopRows");
+    box.replaceChildren();
+    batchStops.forEach((s, i) => {
+      const row = el("div", "lrow");
+      const chip = el("div", "chip", String(i + 1));
+      chip.style.background = "#4F46E5";
+      const meta = el("div", "meta");
+      meta.append(el("div", "id", pt2latlng(s)));
+      const rm = el("button", "action", "Sil");
+      rm.style.cssText = "padding:2px 8px;font-size:11px";
+      rm.addEventListener("click", () => { batchStops.splice(i, 1); renderBatch(); });
+      row.append(chip, meta, rm);
+      box.appendChild(row);
+    });
+    document.getElementById("batchGo").disabled = !(batchDepot && batchStops.length);
+  }
+
+  document.getElementById("batchReset").addEventListener("click", () => {
+    batchDepot = null; batchStops = []; clearBatchLayers();
+    document.getElementById("batchResult").hidden = true;
+    renderBatch();
+  });
+
+  document.getElementById("batchGo").addEventListener("click", async () => {
+    if (!(batchDepot && batchStops.length)) return;
+    const btn = document.getElementById("batchGo");
+    btn.disabled = true; btn.textContent = "Planlanıyor…";
+    let res;
+    try {
+      res = await jpost(`${API}/route/batch`, {
+        depot: { lat: batchDepot[0], lng: batchDepot[1] },
+        stops: batchStops.map(s => ({ lat: s[0], lng: s[1] })),
+        t: isoNow(), persona: state.persona,
+      });
+    } catch (e) {
+      toast("Toplu plan başarısız — ulaşılamaz durak olabilir.");
+      btn.disabled = false; btn.textContent = "Planla"; return;
+    }
+    btn.disabled = false; btn.textContent = "Planla";
+    renderBatchResult(res);
+  });
+
+  function renderBatchResult(res) {
+    clearBatchLayers();
+    // Bacakları çiz.
+    res.legs.forEach(leg => {
+      const line = L.polyline(leg.coordinates,
+        { pane: "routes", color: "#17A673", weight: 5, opacity: 0.9 }).addTo(map);
+      batchLayers.push(line);
+    });
+    // Sıralı noktalara numaralı işaret (depo = D).
+    res.ordered_stops.forEach(o => {
+      const label = o.stop_index < 0 ? "D" : String(o.order);
+      const icon = L.divIcon({
+        className: "", iconSize: [22, 22],
+        html: `<div style="width:22px;height:22px;border-radius:50%;background:${o.stop_index < 0 ? "#05070C" : "#4F46E5"};color:#fff;font:700 12px/22px var(--mono,monospace);text-align:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)">${label}</div>`,
+      });
+      const m = L.marker([o.lat, o.lng], { icon, pane: "routes" }).addTo(map);
+      batchLayers.push(m);
+    });
+    if (batchLayers.length) {
+      const grp = L.featureGroup(batchLayers);
+      map.fitBounds(grp.getBounds(), { padding: [50, 50] });
+    }
+    // Toplamlar.
+    const t = res.total;
+    const totals = document.getElementById("batchTotals");
+    totals.replaceChildren();
+    const line = (k, v) => {
+      const r = el("div", "legrow");
+      r.append(el("span", "lead", k), el("span", "t", v));
+      return r;
+    };
+    totals.append(
+      line("Durak sayısı", String(res.ordered_stops.length - 1)),
+      line("Toplam mesafe", (t.distance_m / 1000).toFixed(2) + " km"),
+      line("Toplam süre", t.time_min.toFixed(1) + " dk"),
+      line("Operasyon $", "$" + t.ops_usd.toFixed(2)),
+      line("Güvenlik $", "$" + t.safety_usd.toFixed(2)),
+      line("Toplam $", "$" + t.total_usd.toFixed(2)),
+    );
+    // Ziyaret sırası listesi.
+    const rows = document.getElementById("batchOrderRows");
+    rows.replaceChildren();
+    res.ordered_stops.forEach(o => {
+      const row = el("div", "lrow");
+      const chip = el("div", "chip", o.stop_index < 0 ? "D" : String(o.order));
+      chip.style.background = o.stop_index < 0 ? "#05070C" : "#4F46E5";
+      const meta = el("div", "meta");
+      meta.append(el("div", "id",
+        o.stop_index < 0 ? "Depo" : `Teslimat #${o.stop_index + 1}`),
+        el("div", "sub", pt2latlng([o.lat, o.lng])));
+      row.append(chip, meta);
+      rows.appendChild(row);
+    });
+    document.getElementById("batchResult").hidden = false;
+  }
+
+  window.RR.fleet = {
+    setTab, computeRoute, renderPoints, clearRoutes, addBatchPoint,
+  };
 })();
