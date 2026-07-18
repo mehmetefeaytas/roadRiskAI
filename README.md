@@ -131,6 +131,22 @@ flowchart LR
 > önde: modelin katma değeri koşul/zaman boyutu (saat, hava, kalkış planlama), tüm-ağ
 > skoru ve açıklanabilirlik; ham mekânsal yakalamada değil. Satış hikâyesi buna göre
 > kurulmalı — sayı masajlanmadı.
+>
+> **v5 kapatma deneyi (bu açığı kapatmak için iki yaklaşım denendi, ikisi de ölçüldü):**
+> Kök neden analizi eksik özellik DEĞİL: geçmiş kaza sayımı zaten feature
+> (`hist_crash_count` tüm-zaman + 7/30/90/365 gün + komşu propagasyonu). Sorun eğitim
+> hedefi (kalibre olasılık vs sıralama). İki deney:
+> - **B1 — hotspot penceresi özelliği:** `hist_crash_1095d` (hotspot'un tam 3-yıl
+>   penceresi) feature olarak eklendi → model yakalama %26.05 → **%26.31** (+0.27 puan;
+>   hotspot ile örtüşme 13.2→14.5). Küçük ve gerçek ama açığı (−2.8 puan) KAPATMADI.
+> - **B2 — learning-to-rank:** CatBoost YetiRank (group=gün, relevance=kaza sayısı,
+>   P(kaza) modeline paralel) → yakalama **%23.39** — sınıflandırıcıdan da hotspot'tan
+>   da DAHA KÖTÜ.
+>
+> Sonuç: ne özellik mühendisliği ne de L2R, 3-yıllık hotspot'u ham mekânsal yakalamada
+> geçti. Her iki değişiklik de production'a alınmadı (gürültü seviyesi/negatif); üretim
+> modeli el değmeden bırakıldı. Bulgu gizlenmedi — dürüst duruşu taze deneyle doğruluyor.
+> (Deney betiği oturum scratchpad'inde; `make backtest` ile yeniden üretilebilir.)
 
 ## Kurulum & Çalıştırma
 
