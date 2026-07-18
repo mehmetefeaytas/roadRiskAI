@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -78,17 +79,19 @@ def _grid_points(cfg: Config) -> list[tuple[float, float]]:
     wait=wait_exponential(multiplier=2, min=2, max=60),
     reraise=True,
 )
-def _request_point(lat: float, lon: float, cfg: Config) -> dict:
-    """Tek grid noktası için arşiv API'den ham JSON yanıtını döndürür.
+def _request_range(lat: float, lon: float, cfg: Config, start: date, end: date) -> dict:
+    """Belirli [start, end] tarih aralığı için arşiv API'den ham JSON döndürür.
 
     tenacity ile üstel geri çekilmeli (exponential backoff) yeniden deneme
     yapılır; özellikle HTTP 429 (rate limit) durumunda istek tekrarlanır.
+    `_request_point` config aralığı için bu yardımcıya delege eder; artımlı
+    güncelleme (`roadrisk.data.update`) pencere-sınırlı ek aralıklar ister.
     """
     params = {
         "latitude": lat,
         "longitude": lon,
-        "start_date": cfg.date_start.isoformat(),
-        "end_date": cfg.date_end.isoformat(),
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
         "hourly": ",".join(cfg.weather_variables),
         "timezone": "GMT",
     }
@@ -100,6 +103,14 @@ def _request_point(lat: float, lon: float, cfg: Config) -> dict:
         )
     resp.raise_for_status()
     return resp.json()
+
+
+def _request_point(lat: float, lon: float, cfg: Config) -> dict:
+    """Tek grid noktası için config tarih aralığının arşiv JSON yanıtını döndürür.
+
+    Yeniden deneme dahil tüm işi `_request_range`'e delege eder.
+    """
+    return _request_range(lat, lon, cfg, cfg.date_start, cfg.date_end)
 
 
 def _point_json_path(raw_dir: Path, lat: float, lon: float) -> Path:

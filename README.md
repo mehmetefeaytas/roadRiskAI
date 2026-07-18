@@ -146,6 +146,29 @@ ağdan 403 döndürüyor (gerekirse VPN); Sacramento ArcGIS tabanlı (Socrata de
   %30 tamponlu bbox ve 250 ms debounce: küçük pan/zoom'lar hiç istek üretmez.
 - Saatlik skor önbelleği (64 saat) rota/hotspot/öncelik uçlarınca paylaşılır.
 
+## Canlı veri otomasyonu
+
+`make update` (`python -m roadrisk.data.update`) üç kaynağı **pencere-sınırlı**
+(`date_end` aşılmaz) günceller:
+
+- **Suç (Socrata):** parquet'teki son kayıttan SONRAKİ olaylar çekilir (`>` filtresi →
+  idempotent, mükerrer eklenmez); yeni kayıt geldiyse suç yoğunluk indeksi yeniden kurulur.
+- **Hava (Open-Meteo arşiv):** son saatten `min(date_end, bugün−5 gün)` tarihine kadar ek
+  saatlik satırlar eklenir (arşiv ~5 gün gecikmeli yayımlanır).
+- **Kazalar (CCRS):** pencere içi eksik yıl CSV'leri indirilir (cache'li); pencere dışı
+  yeni yıl kaynakları yalnız RAPORLANIR — pencere genişletme kararı insana aittir
+  (raporlama gecikmesi analizi gerekir).
+
+Crontab örneği (her gün 06:00):
+
+```cron
+0 6 * * * cd /path/to/roadRiskAI && make update >> logs/update.log 2>&1
+```
+
+> ⚠️ **Dürüstlük:** otomatik retrain YAPILMAZ. Güncelleme yalnız veri parquet'lerini ve
+> suç indeksini tazeler; modelleme tablosu, P(kaza)/KSI modelleri ve skorlar insan kararı
+> olmadan yeniden üretilmez/eğitilmez.
+
 ## Bilinen kısıtlar
 
 - **Veri penceresi 2023-06-30'da biter** (CCRS raporlama gecikmesi); replay bu pencerede,

@@ -4,7 +4,7 @@
 .DEFAULT_GOAL := help
 PY := uv run python
 
-.PHONY: help setup lint format test data features train serve web clean
+.PHONY: help setup lint format test data update features train serve web clean
 
 help:  ## Komut listesini göster
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -31,6 +31,9 @@ data:  ## Faz 1: kaza + yol + hava + suç (SFPD) verisini indir
 	$(PY) -m roadrisk.data.ingest
 	$(PY) -m roadrisk.data.crime
 	$(PY) -m roadrisk.features.crime_index
+
+update:  ## Canlı veri güncelleme (suç/hava artımlı + CCRS kontrol)
+	$(PY) -m roadrisk.data.update
 
 features:  ## Faz 2: map-matching + modelleme tablosu
 	$(PY) -m roadrisk.features.build_table
