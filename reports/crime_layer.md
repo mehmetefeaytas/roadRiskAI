@@ -52,3 +52,22 @@ Segment-düzeyi Spearman korelasyonu pratikte sıfırdır (rho=-0.011, n=6032 se
 - Tüm sayılar bu depoda eğitilmiş gerçek modelden ve gerçek SFPD verisinden gelir; hiçbir metrik elle yazılmamıştır (üreten kod: `src/roadrisk/models/crime_model.py`).
 - `hist_crime_*` ve `neigh_crime_30d` sayaçları t'den KESİNLİKLE önceki olayları sayar (testle doğrulanır: `tests/test_crime_model.py`).
 - Kaza ve hava verisi bu modele bilinçli olarak GİRMEZ; katmanlar ortogonal tutulur.
+
+## Servis modu (v3 / M2 — model artık servise BAĞLANABİLİR)
+
+`crime.serve_model: true` yapıldığında API, indeks yerine CatBoost suç modelini
+servis eder (`CrimeModelService`: saatlik tüm-segment tahmini → yüzdelik 0-100,
+saat önbelleğiyle ~0,6 s/saat). `/crime/meta` yöntemi `catboost_model` olarak
+beyan eder; arayüz etiketi otomatik "Suç tahmini (model)" olur.
+
+**Dürüst kıyas (SF, 2023-02-15):** model servis skorları ile indeks arasında
+şehir-geneli Spearman **−0,10 (gece) / −0,22 (öğlen)**; top-100 kesişimi
+**3/100 ve 2/100**. Neden: model segment-EŞLENMİŞ negatiflerle eğitildi
+(koşullu soru için doğru tasarım) — tüm-şehir SIRALAMASI bu tasarımın dağılım
+dışıdır (kaza modelindeki backtest bulgusunun birebir aynısı). Bu yüzden:
+
+- **Varsayılan `serve_model: false` KALIYOR** — rota maliyetine giren suç
+  sinyali için kronik mekânsal yoğunluğu doğru temsil eden indeks kullanılır.
+- Model servis modu, `random` örneklemeli bir suç-model yeniden eğitimi
+  yapılmadan AÇILMAMALIDIR (v4 adayı); bu kısıt koda değil bu rapora ve
+  README'ye yazılmıştır — sayı masajlanmadı.

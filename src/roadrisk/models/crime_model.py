@@ -598,6 +598,88 @@ def _write_report(m: dict, c: dict, cfg: Config) -> Path:
     return path
 
 
+class CrimeModelService:
+    """(segment, t) → 0-100 suç skoru — CatBoost TAHMİN MODELİ servis modu.
+
+    `CrimeIndex` ile aynı arayüz (`risk`, `risk_by_segment`, `meta`); yalnız
+    `cfg.crime.serve_model: true` iken lifespan bunu seçer. Skor, o saatteki
+    tüm-segment tahminlerinin YÜZDELİK sırasıdır (0-100, göreli) — indeksle
+    aynı ölçek, ama kaynak gerçek modeldir ve `meta.method` bunu beyan eder.
+    """
+
+    def __init__(self, model, features: list[str], cat_features: list[str],
+                 segments, snapped: pd.DataFrame, cfg: Config) -> None:  # noqa: ANN001
+        self._model = model
+        self._features = features
+        self._cat = cat_features
+        self._segments = segments
+        self._snapped = snapped
+        self._cfg = cfg
+        self._cache: dict[str, dict[str, int]] = {}
+
+    @classmethod
+    def load(cls, cfg: Config, segments) -> CrimeModelService | None:  # noqa: ANN001
+        """Model + meta + snap edilmiş olayları yükler; artifact yoksa None."""
+        from catboost import CatBoostClassifier
+
+        path = MODELS_DIR / CRIME_MODEL_FILE
+        meta_path = MODELS_DIR / CRIME_META_FILE
+        if not path.exists() or not meta_path.exists():
+            logger.warning("Suç modeli artifact'ı yok (%s); model servis modu kapalı.", path)
+            return None
+        model = CatBoostClassifier()
+        model.load_model(str(path))
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        snapped = snap_crime_to_segments(cfg, segments)
+        logger.info("CrimeModelService yüklendi (%d öznitelik).", len(meta["features"]))
+        return cls(model, meta["features"], meta.get("cat_features", []),
+                   segments, snapped, cfg)
+
+    def _score_all(self, t: pd.Timestamp) -> dict[str, int]:
+        from catboost import Pool
+        from scipy.stats import rankdata
+
+        from roadrisk.models import baseline
+
+        key = pd.Timestamp(t).floor("h").isoformat()
+        if key in self._cache:
+            return self._cache[key]
+        sids = self._segments["segment_id"].tolist()
+        base = pd.DataFrame({"segment_id": sids, "timestamp_utc": pd.Timestamp(t).floor("h")})
+        base["timestamp_utc"] = pd.to_datetime(base["timestamp_utc"], utc=True)
+        base = build_table._add_temporal(base, self._cfg)
+        base = build_table._add_road(base, self._segments)
+        base = _add_crime_history(base, self._snapped)
+        base = _add_neighbor_crime(base, self._segments, self._snapped)
+        x = baseline.prepare_x(base, self._features)
+        cat_idx = [i for i, c in enumerate(x.columns) if c in self._cat]
+        prob = self._model.predict_proba(Pool(x, cat_features=cat_idx))[:, 1]
+        pct = np.round(rankdata(prob, method="average") / len(prob) * 100.0).astype(int)
+        result = dict(zip(sids, (int(v) for v in pct), strict=True))
+        self._cache[key] = result
+        if len(self._cache) > 32:
+            self._cache.pop(next(iter(self._cache)))
+        return result
+
+    def risk(self, segment_id: str, t: pd.Timestamp) -> int:
+        return self._score_all(t).get(segment_id, 0)
+
+    def risk_by_segment(self, t: pd.Timestamp) -> dict[str, int]:
+        return self._score_all(t)
+
+    def meta(self) -> dict:
+        return {
+            "method": "catboost_model",
+            "label_tr": "Suç tahmini (model)",
+            "description": (
+                "CatBoost suç tahmin modelinin saatlik tüm-segment skorlarının "
+                "yüzdelik sırası (0-100, göreli). Gerçek eğitilmiş modeldir; "
+                "kıyas ve gerekçe için reports/crime_layer.md."
+            ),
+            "bands": [],
+        }
+
+
 def _update_meta_with_comparison(c: dict) -> None:
     """Kayıtlı model meta dosyasına indeks karşılaştırma metriklerini ekler."""
     meta_path = MODELS_DIR / CRIME_META_FILE

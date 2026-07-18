@@ -464,12 +464,20 @@ document.querySelectorAll("#modelSeg button").forEach(btn => {
     refreshSegments();
   });
 });
-document.getElementById("crimeToggle").addEventListener("click", () => {
+document.getElementById("crimeToggle").addEventListener("click", async () => {
   state.crime = !state.crime;
   const btn = document.getElementById("crimeToggle");
   btn.setAttribute("aria-pressed", String(state.crime));
   document.getElementById("legendCrime").hidden = !state.crime;
-  if (state.crime) toast("Suç katmanı: SFPD tarihsel yoğunluk indeksi (tahmin değil)");
+  if (state.crime) {
+    // Etiket, aktif yönteme göre API'den gelir (indeks ↔ model servis modu).
+    try {
+      const m = await jget(`${API}/crime/meta`);
+      toast(`Suç katmanı: ${m.label_tr}`);
+      const label = document.querySelector("#legendCrime .label");
+      if (label) label.textContent = m.method === "catboost_model" ? "Suç (model)" : "Suç (indeks)";
+    } catch (e) { toast("Suç katmanı açık"); }
+  }
   refreshSegments();
 });
 

@@ -130,3 +130,13 @@ def test_negative_sampling_ratio_and_disjoint() -> None:
     pos_keys = set(zip(positives["segment_id"], positives["timestamp_utc"], strict=True))
     neg_keys = set(zip(neg["segment_id"], neg["timestamp_utc"], strict=True))
     assert pos_keys.isdisjoint(neg_keys)
+
+
+def test_crime_model_service_meta_beyani() -> None:
+    """Servis modu meta'sı yöntemini dürüstçe beyan etmeli."""
+    from roadrisk.models.crime_model import CrimeModelService
+
+    svc = CrimeModelService.__new__(CrimeModelService)
+    meta = CrimeModelService.meta(svc)
+    assert meta["method"] == "catboost_model"
+    assert "model" in meta["label_tr"].lower() or "tahmin" in meta["label_tr"].lower()

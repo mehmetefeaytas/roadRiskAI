@@ -136,8 +136,19 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("STGNN servisi yüklenemedi; yalnızca CatBoost.")
         stgnn = None
-    # Suç indeksi (opsiyonel — parquet yoksa None; katman kapalı).
-    crime = CrimeIndex.load(cfg) if cfg.crime is not None else None
+    # Suç katmanı: varsayılan tarihsel İNDEKS; `crime.serve_model: true` ise
+    # CatBoost tahmin modeli servis edilir (yüklenemezse indekse düşülür).
+    crime = None
+    if cfg.crime is not None:
+        if cfg.crime.serve_model:
+            from roadrisk.models.crime_model import CrimeModelService
+
+            try:
+                crime = CrimeModelService.load(cfg, svc.segments)
+            except Exception:  # noqa: BLE001
+                logger.exception("Suç modeli servisi yüklenemedi; indekse düşülüyor.")
+        if crime is None:
+            crime = CrimeIndex.load(cfg)
     # KSI (şiddet-ağırlıklı) öncelik modeli (opsiyonel).
     from roadrisk.models.ksi import KsiService
 

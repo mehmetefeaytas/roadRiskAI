@@ -96,6 +96,6 @@ def test_genisletme_kapsami_artirir() -> None:
     """Ayarlı bantlar, ham bootstrap bandından dar OLMAMALI (w >= 1)."""
     risk, y = _bimodal(8000, seed=5)
     bands = fit_uncertainty(risk, y, alpha=0.1, seed=5)
-    widths = [h - l for l, h in zip(bands.lo, bands.hi, strict=True)]
+    widths = [hi - lo for lo, hi in zip(bands.lo, bands.hi, strict=True)]
     assert all(w >= 0 for w in widths)
     assert max(widths) <= 100.0
