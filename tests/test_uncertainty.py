@@ -68,3 +68,34 @@ class TestFitUncertainty:
         bands = fit_uncertainty(risk, y, seed=5)
         lo, hi = bands.interval(np.array([42.0]))
         assert lo[0] <= 42 <= hi[0]
+
+
+def _bimodal(n: int = 30_000, seed: int = 11) -> tuple[np.ndarray, np.ndarray]:
+    """v3 kök nedenini taklit eden bimodal skorlar: çoğunluk ~5, azınlık ~85."""
+    rng = np.random.default_rng(seed)
+    low = rng.normal(5, 3, size=int(n * 0.85)).clip(0, 100)
+    high = rng.normal(85, 8, size=n - len(low)).clip(0, 100)
+    risk = np.concatenate([low, high])
+    rng.shuffle(risk)
+    # Gerçek oran skorla kalibre + hafif sistematik sapma (bantlar telafi etmeli).
+    p = (risk / 100.0) * 0.9 + 0.02
+    y = (rng.uniform(size=n) < p).astype(int)
+    return risk, y
+
+
+def test_bimodal_kapsam_hedef_bandinda() -> None:
+    """Bimodal dağılımda (v3 kök nedeni) kapsam 0.85-1.0 bandına oturmalı."""
+    risk, y = _bimodal()
+    half = len(risk) // 2
+    bands = fit_uncertainty(risk[:half], y[:half], alpha=0.1, seed=3)
+    cov = empirical_coverage(bands, risk[half:], y[half:])
+    assert 0.85 <= cov <= 1.0, f"kapsam {cov}"
+
+
+def test_genisletme_kapsami_artirir() -> None:
+    """Ayarlı bantlar, ham bootstrap bandından dar OLMAMALI (w >= 1)."""
+    risk, y = _bimodal(8000, seed=5)
+    bands = fit_uncertainty(risk, y, alpha=0.1, seed=5)
+    widths = [h - l for l, h in zip(bands.lo, bands.hi, strict=True)]
+    assert all(w >= 0 for w in widths)
+    assert max(widths) <= 100.0

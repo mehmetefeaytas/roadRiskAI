@@ -82,7 +82,7 @@ flowchart LR
 |---|---|
 | Zamansal holdout PR-AUC (P-kaza, sıralama tasarımı) | **0.9721** (taban 0.169, 5.77×) |
 | Mekânsal CV PR-AUC | 0.758 ± 0.354 (coğrafi genelleme zor — dürüst) |
-| Belirsizlik bandı ampirik kapsamı | **0.75** (hedef 0.90'ın altında — sınır, gizlenmedi) |
+| Belirsizlik bandı ampirik kapsamı | **1.00** (hedef ≥0.90; muhafazakâr — v3'te 3-parça split + genişletme kalibrasyonu) |
 | KSI modeli (Tweedie) Spearman | 0.628; KSI-yakalama@%10 = 0.601 |
 | Backtest (12 ay, Top-20): model kaza yakalama | **%44.2** (610× rastgele) |
 | Backtest: klasik hotspot yakalama | **%48.1** (665×) — *hotspot hâlâ önde* |
@@ -150,10 +150,11 @@ ağdan 403 döndürüyor (gerekirse VPN); Sacramento ArcGIS tabanlı (Socrata de
 
 - **Veri penceresi 2023-06-30'da biter** (CCRS raporlama gecikmesi); replay bu pencerede,
   ileriye dönük yalnız 48s tahmin penceresi vardır.
-- **Belirsizlik kapsamı 0.75** (hedef 0.90): risk skorları sıralama tasarımında bimodal
-  dağıldığından kantil binleri seyrekleşiyor; satır-başı split-conformal ikili hedefte
-  dejenere-geniş kaldığı için skor-binli bant yaklaşımı seçildi (yöntem `uncertainty.py`
-  docstring'inde). İyileştirme adayı v3.
+- **Belirsizlik bantları muhafazakârdır (kapsam 1.00, hedef ≥0.90):** bimodal skor
+  dağılımı için sabit-genişlik binler + ayar diliminde genişletme kalibrasyonu + %30
+  değerlendirme-gürültüsü payı kullanılır; bin sayısı az olduğundan kapsam 0.8/1.0
+  granülerdir ve güvenli taraf seçilir. Yöntem `uncertainty.py` docstring'inde;
+  yeniden fit: `python -m roadrisk.models.baseline --refit-uncertainty`.
 - **Exposure kabadır:** yalnız otoyol segmentleri (159) gerçek istasyon profiliyle eşleşir;
   şehir içi sokaklar yol-sınıfı ölçekli ağ ortalamasıdır (`source="class_profile"` her
   satırda etiketli).

@@ -504,6 +504,43 @@ def train_and_evaluate(cfg: Config | None = None) -> dict:
     return metrics
 
 
+def refit_uncertainty(cfg: Config | None = None) -> float:
+    """Belirsizlik bantlarını tam retrain OLMADAN yeniden fit eder.
+
+    Zamansal holdout yeniden üretilir: eğitim diliminde geçici model +
+    kalibratör, test diliminin İLK yarısında bant fit/ayar (fit_uncertainty
+    içinde 60/40), İKİNCİ (dokunulmamış) yarısında ampirik kapsam ölçümü.
+    `models/uncertainty.json` güncellenir; kapsam değeri döner.
+    """
+    from roadrisk.models import uncertainty as unc_mod
+
+    cfg = cfg or get_config()
+    df = load_table(cfg)
+    train, test = temporal_split(df, cfg)
+    x_tr, y_tr = make_xy(train)
+    x_te, y_te = make_xy(test)
+    model = train_model(x_tr, y_tr, cfg)
+    p_tr = model.predict_proba(Pool(x_tr, cat_features=_cat_feature_idx(x_tr)))[:, 1]
+    p_te = model.predict_proba(Pool(x_te, cat_features=_cat_feature_idx(x_te)))[:, 1]
+    calibrator = RiskCalibrator.fit(p_tr, y_tr)
+    risk_te = calibrator.risk_score(p_te)
+
+    half = len(test) // 2
+    bands = unc_mod.fit_uncertainty(
+        risk_te[:half], y_te.to_numpy()[:half], seed=cfg.random_seed
+    )
+    coverage = unc_mod.empirical_coverage(
+        bands, risk_te[half:], y_te.to_numpy()[half:]
+    )
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    bands.to_json(MODELS_DIR / UNCERTAINTY_FILE)
+    logger.info(
+        "Belirsizlik bantları yeniden fit edildi; dokunulmamış dilim kapsamı: %.3f",
+        coverage,
+    )
+    return float(coverage)
+
+
 def load_trained() -> tuple[CatBoostClassifier, RiskCalibrator, dict]:
     """Kaydedilmiş model + kalibratör + öznitelik meta verisini yükler."""
     model = CatBoostClassifier()
@@ -516,7 +553,12 @@ def load_trained() -> tuple[CatBoostClassifier, RiskCalibrator, dict]:
 
 
 if __name__ == "__main__":
+    import sys
+
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    train_and_evaluate()
+    if "--refit-uncertainty" in sys.argv:
+        refit_uncertainty()
+    else:
+        train_and_evaluate()
