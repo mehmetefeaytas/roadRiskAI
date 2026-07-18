@@ -57,3 +57,6 @@ web/tiles/
 # İstek-üzerine üretilen rapor arşivi (runtime artifact — commit edilmez)
 reports/generated/
 reports/*/generated/
+
+# Banliyö suç verisi araştırması ham çıktıları (CitizenRIMS — sonuç: veriye eklenmedi)
+/rims_*.json
