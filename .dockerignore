@@ -1,0 +1,38 @@
+# Build bağlamını küçük tut: imaja yalnızca src/ + config/ + pyproject girer.
+# Veri, model ve tile'lar imaja GÖMÜLMEZ — docker-compose volume ile bağlanır.
+
+.git
+.venv
+.env
+.pytest_cache
+.ruff_cache
+.playwright-mcp
+__pycache__
+*.py[cod]
+*.egg-info
+
+# Büyük runtime artifact'ları (volume ile bağlanır)
+data/
+models/
+mlruns/
+cache/
+catboost_info/
+web/tiles/
+reports/generated/
+reports/*/generated/
+
+# Repo-kökü görseller / örnek ham dosyalar
+*.png
+rims_*.json
+
+# Docker dosyalarının kendisi
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Geliştirme yardımcıları
+notebooks/
+docs/
+tests/
+.pre-commit-config.yaml
+uv.lock

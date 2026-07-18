@@ -4,7 +4,8 @@
 .DEFAULT_GOAL := help
 PY := uv run python
 
-.PHONY: help setup lint format test data update features train serve web clean
+.PHONY: help setup lint format test data update features train serve web clean \
+        docker-build docker-up docker-down docker-pipeline docker-logs
 
 help:  ## Komut listesini göster
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -65,6 +66,23 @@ serve:  ## Faz 6: FastAPI sunucusu
 
 web:  ## Faz 8: statik frontend sun (http://127.0.0.1:5500)
 	$(PY) -m http.server 5500 --directory web
+
+docker-build:  ## Docker imajını build et (roadrisk-api:local)
+	docker compose build
+
+docker-up:  ## API (8000) + web arayüzü (5500) konteynerlerini başlat
+	docker compose up -d
+	@echo "API  → http://127.0.0.1:8000/docs"
+	@echo "Web  → http://127.0.0.1:5500"
+
+docker-down:  ## Konteynerleri durdur
+	docker compose down
+
+docker-pipeline:  ## Konteyner içinde veri + model üret (ilk kurulum, ~saatler)
+	docker compose --profile pipeline run --rm pipeline
+
+docker-logs:  ## API konteyner loglarını izle
+	docker compose logs -f api
 
 clean:  ## Türetilmiş çıktıları temizle (ham veri hariç)
 	rm -rf data/interim/* data/processed/* mlruns .pytest_cache

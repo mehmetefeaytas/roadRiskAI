@@ -38,6 +38,7 @@ sigorta için maruziyet-tabanlı fiyatlama.
 - [Çok-amaçlı rota maliyeti](#-çok-amaçlı-rota-maliyeti-usd)
 - [v4–v6 ürün yüzeyleri](#-v4v6--persona-ürünleştirme-doğal-dil-ve-rapor-motoru)
 - [Kurulum & Çalıştırma](#%EF%B8%8F-kurulum--çalıştırma)
+- [Docker ile Kurulum (ekip için önerilen)](#-docker-ile-kurulum-ekip-için-önerilen)
 - [Çoklu bölge](#-bölge-değiştirme-kanıtlı--çoklu-şehir-suç-verisi)
 - [Bilinen kısıtlar](#-bilinen-kısıtlar)
 - [Ekip](#-ekip)
@@ -207,6 +208,94 @@ bilgilerini `.env`'e yazın (`PEMS_USERNAME/PEMS_PASSWORD`). D4 `station_hour` a
 dosyaları + istasyon metadata'sı `data/raw/pems/` altına indirilir (Clearinghouse);
 `python -m roadrisk.data.exposure` profilleri üretir. Dosyalar yoksa hacim özniteliği
 tabloya hiç girmez (etiketli config-off — sahte hacim üretilmez).
+
+## 🐳 Docker ile Kurulum (ekip için önerilen)
+
+Yerel Python/uv kurulumu gerektirmez — tek gereksinim
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) (macOS/Windows)
+veya Docker Engine + Compose v2 (Linux).
+
+### Hızlı başlangıç
+
+```bash
+git clone <repo-url> && cd roadRiskAI
+
+# 1) İmajı build et (~5-10 dk, torch CPU wheel'i indirilir)
+make docker-build          # veya: docker compose build
+
+# 2a) data/ dizinin VARSA (bir ekip arkadaşından kopyaladıysan — önerilen):
+make docker-up             # veya: docker compose up -d
+
+# 2b) data/ dizinin YOKSA — konteyner içinde sıfırdan üret:
+make docker-pipeline       # veri indir + öznitelik tablosu + model eğit (saatler sürer)
+make docker-up
+```
+
+Açılan servisler:
+
+| Servis | Adres | Ne yapar |
+|---|---|---|
+| `roadrisk-api` | http://127.0.0.1:8000/docs | FastAPI — risk, rota, fiyatlama, rapor uçları |
+| `roadrisk-web` | http://127.0.0.1:5500 | Statik arayüz (nginx) — harita + üç persona paneli |
+
+API konteyneri healthcheck'lidir; web arayüzü API sağlıklı olana kadar bekler.
+İlk açılış bölge verilerini yüklediği için 1-2 dk sürebilir — `make docker-logs`
+ile izlenebilir.
+
+### Bilinmesi gerekenler
+
+- **`data/` ve `models/` imaja gömülmez** — host'tan volume olarak bağlanır
+  (`docker-compose.yml`). Veri/model güncellemesi rebuild gerektirmez; konteyneri
+  yeniden başlatmak yeterlidir (`docker compose restart api`).
+- **`models/` repodadır** (~6 MB, eğitilmiş artifact'lar) — clone sonrası eğitim
+  gerekmez. Tek istisna STGNN grid önbelleği (`models/*.grid.npz`, ~76 MB):
+  repoya girmez, ilk API açılışında `stgnn_weights.pt`'den otomatik yeniden
+  üretilir (bu yüzden ilk açılış birkaç dakika uzayabilir).
+- **`data/` git'te YOKTUR** (≈1,2 GB, bilinçli olarak ignore'lu). Yeni ekip üyesi
+  ya `make docker-pipeline` ile üretir ya da mevcut bir üyeden `data/` dizinini
+  kopyalar — ikincisi çok daha hızlıdır.
+- **`.env` opsiyoneldir** (`cp .env.example .env`). Hiçbir değişken zorunlu
+  değildir; PeMS kimlik bilgileri yalnızca exposure verisi indirmek için gerekir.
+  Portları değiştirmek için: `API_PORT=8080 WEB_PORT=3000 docker compose up -d`.
+- **Çoklu bölge:** `.env` içine `ROADRISK_REGIONS=san_francisco,los_angeles,...`
+  yazıp `docker compose restart api` (bölgelerin veri + modeli mevcut olmalı).
+- **Offline basemap (opsiyonel):** `web/tiles/*.pmtiles` varsa API `/tiles`
+  altından sunar; yoksa arayüz ücretsiz OSM tile'larına düşer.
+- **Doğal dil (narration) katmanı** varsayılan kapalıdır ve Ollama gerektirir.
+  Konteynerden host'taki Ollama'ya erişmek için bölge yaml'ında
+  `narration.base_url: http://host.docker.internal:11434` ayarlanır ve `.env`'e
+  `ROADRISK_LLM_ENABLED=1` yazılır. Kapalıyken tüm metinler deterministik üretilir.
+- **Linux notu:** `make docker-pipeline` konteyner içinde root çalışır (bind
+  mount'lara yazabilmek için); üretilen dosyalar root sahipli olursa
+  `sudo chown -R $USER data models` yeterlidir.
+- **Geliştirme (hot-reload):** kod değişikliğinde imajı yeniden build etmek
+  yerine `docker-compose.override.yml` ile `./src` bağlanıp `--reload` verilebilir;
+  ekip üyeleri yerel geliştirme için `make setup + make serve` akışını da
+  kullanabilir (Docker yalnızca çalıştırma katmanını standardize eder).
+
+```mermaid
+graph LR
+    subgraph Host
+        D[data/ ≈1.2GB]:::vol
+        M[models/ ≈80MB]:::vol
+        T[web/tiles/ opsiyonel]:::vol
+        W[web/ statik dosyalar]:::vol
+    end
+    subgraph Docker
+        API["roadrisk-api<br/>FastAPI :8000"]
+        WEB["roadrisk-web<br/>nginx :5500"]
+        PIPE["pipeline (profil)<br/>data→features→train"]
+    end
+    D --> API
+    M --> API
+    T --> API
+    W --> WEB
+    PIPE -. üretir .-> D
+    PIPE -. üretir .-> M
+    Tarayıcı((Tarayıcı)) --> WEB
+    Tarayıcı --> API
+    classDef vol fill:#f5f5f5,stroke:#999;
+```
 
 ## 🌉 Bölge değiştirme (kanıtlı) + çoklu-şehir suç verisi
 

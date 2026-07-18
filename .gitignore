@@ -26,12 +26,9 @@ mlruns/
 # osmnx HTTP cache
 cache/
 
-# Model ağırlıkları / artifactları (make train ile üretilir)
-# NOT: yalnızca repo-kökündeki models/ dizini (src/roadrisk/models/ paketi DEĞİL).
-*.cbm
-*.pt
-*.pth
-/models/
+# Model artifact'ları COMMIT'LENİR (~6MB — ekip Docker kurulumunda eğitimi atlar).
+# Tek istisna: STGNN grid ÖNBELLEĞİ (models/*.grid.npz, ~76MB) — stgnn_weights.pt'den
+# ilk API açılışında otomatik yeniden üretilir (stgnn_service.py), repoya girmez.
 
 # OS / editör
 .DS_Store
@@ -50,7 +47,6 @@ _colab_upload/
 
 # Bölge-değişimi verileri (LA) — SF ile aynı kural: veri commit edilmez
 data/la/
-models/la/
 models/*.grid.npz
 web/tiles/
 

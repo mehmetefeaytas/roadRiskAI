@@ -1,0 +1,81 @@
+# RoadRisk AI — Docker Compose
+#
+# Hızlı başlangıç (README → "Docker ile Kurulum"):
+#   docker compose up -d              # API (8000) + web arayüzü (5500)
+#   docker compose --profile pipeline run --rm pipeline   # veri + model üret (ilk kurulum)
+#
+# data/, models/ ve web/tiles/ host'tan volume olarak bağlanır — imaj küçük
+# kalır, veri güncellemeleri rebuild gerektirmez.
+
+services:
+  api:
+    build: .
+    image: roadrisk-api:local
+    container_name: roadrisk-api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./web/tiles:/app/web/tiles:ro   # opsiyonel offline basemap (make tiles)
+      - ./reports:/app/reports          # /report/render çıktıları (reports/generated)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
+    restart: unless-stopped
+    networks: [roadrisk]
+
+  # Statik frontend (web/). Tarayıcı API'ye host üzerinden erişir
+  # (web/js/common.js → http://127.0.0.1:8000), bu yüzden api portu yayında olmalı.
+  web:
+    image: nginx:1.27-alpine
+    container_name: roadrisk-web
+    ports:
+      - "${WEB_PORT:-5500}:80"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [roadrisk]
+
+  # İlk kurulum / veri yenileme: Makefile'daki data → features → train zinciri.
+  # Çalıştırma: docker compose --profile pipeline run --rm pipeline
+  # NOT: root çalışır ki bind-mount'lara her host'ta yazabilsin (Linux'ta
+  # üretilen dosyalar root sahipli olabilir — gerekirse `sudo chown -R $USER data models`).
+  pipeline:
+    build: .
+    image: roadrisk-api:local
+    profiles: [pipeline]
+    user: "0:0"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./mlruns:/app/mlruns
+      - ./cache:/app/cache
+    command: >
+      bash -c "python -m roadrisk.data.ingest
+        && python -m roadrisk.data.crime
+        && python -m roadrisk.features.crime_index
+        && python -m roadrisk.features.build_table
+        && python -m roadrisk.models.baseline"
+    networks: [roadrisk]
+
+networks:
+  roadrisk:
+    driver: bridge

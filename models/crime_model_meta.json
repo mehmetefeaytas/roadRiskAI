@@ -1,0 +1,51 @@
+{
+  "features": [
+    "hour",
+    "day_of_week",
+    "is_weekend",
+    "is_dark",
+    "is_holiday",
+    "hour_sin",
+    "hour_cos",
+    "dow_sin",
+    "dow_cos",
+    "month_sin",
+    "month_cos",
+    "day_of_year",
+    "highway",
+    "length_m",
+    "lanes",
+    "maxspeed_kph",
+    "sinuosity",
+    "junction_degree",
+    "oneway",
+    "hist_crime_count",
+    "hist_crime_7d",
+    "hist_crime_30d",
+    "hist_crime_90d",
+    "hist_crime_365d",
+    "neigh_crime_30d"
+  ],
+  "cat_features": [
+    "highway"
+  ],
+  "target": "crime_occurred",
+  "metrics": {
+    "pr_auc": 0.19912082426596345,
+    "roc_auc": 0.5540448247278121,
+    "base_rate": 0.16773998206612245,
+    "pr_auc_lift": 1.1870802763498018,
+    "n_train": 692944,
+    "n_test": 171742,
+    "train_cutoff": "2023-01-01",
+    "test_end": "2023-07-01"
+  },
+  "index_comparison": {
+    "index_pr_auc": 0.17412694584574073,
+    "index_roc_auc": 0.5137413906468279,
+    "index_pr_auc_lift": 1.0380765736406277,
+    "spearman_segment_rho": -0.010931765445277472,
+    "spearman_segment_pval": 0.39595064723569845,
+    "n_segments": 6032
+  }
+}
