@@ -131,6 +131,16 @@
     box.append(el("p", "note", pr.note));
     box.append(el("p", "note",
       `Maruziyet, ${data.n_timestamps} temsili zaman (mevsim×gün×saat) üzerinde gerçek modelle skorlandı.`));
+
+    // Doğal dil özeti — yalnız bu karttaki gerçek sayılardan.
+    box.append(window.RR.narrateWidget("pricing", {
+      "Yıllık prim tahmini (USD)": pr.premium_usd,
+      "Poliçe profili": pr.profile,
+      "Segment sayısı": data.segments.length,
+      "Ortalama risk (zaman-ağırlıklı, 0-100)": +data.mean_risk.toFixed(1),
+      "Maruziyet (km)": +data.total_exposure_km.toFixed(3),
+      "Taban prim (USD)": pr.base_rate_usd,
+    }));
   }
 
   /* --- hasar bağlamı --- */

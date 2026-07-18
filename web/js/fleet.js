@@ -312,6 +312,17 @@
     if (res.recommendation) {
       slot.append(el("div", "note", res.recommendation));
     }
+
+    // Doğal dil özeti — yalnız taranan gerçek değerlerden.
+    const objName = res.objective === "total_cost_usd" ? "maliyet (USD)" : "risk maruziyeti";
+    const val = p => p.total_cost_usd ?? p.risk_exposure;
+    const worst = pts.reduce((a, b) => (val(a) >= val(b) ? a : b));
+    slot.append(window.RR.narrateWidget("departure", {
+      "En iyi kalkış saati (UTC saat)": new Date(best.t).getUTCHours(),
+      "Taranan saat sayısı": pts.length,
+      [`En düşük ${objName}`]: +val(best).toFixed(0),
+      [`En yüksek ${objName}`]: +val(worst).toFixed(0),
+    }));
     wrap.hidden = false;
   }
 

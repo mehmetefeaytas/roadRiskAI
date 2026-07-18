@@ -27,12 +27,13 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from roadrisk.api import schemas
-from roadrisk.config import Config, load_config, resolve_models_dir
+from roadrisk.config import Config, get_config, load_config, resolve_models_dir
 from roadrisk.data import weather as weather_mod
 from roadrisk.features.crime_index import CrimeIndex
 from roadrisk.models import explain as explain_mod
 from roadrisk.models.predict import RiskService
 from roadrisk.models.stgnn_service import STGNNService
+from roadrisk.product import narrate as narrate_mod
 from roadrisk.routing import safe_route
 
 if TYPE_CHECKING:
@@ -792,22 +793,50 @@ def departure_scan(
         return p.total_cost_usd if p.total_cost_usd is not None else p.risk_exposure
 
     best = min(points, key=_objective)
+    worst = max(points, key=_objective)
     unit = "maliyet ($)" if persona is not None else "risk maruziyeti"
     first = points[0]
     best_hh = pd.Timestamp(best.t).strftime("%H:%M")
-    first_obj, best_obj = _objective(first), _objective(best)
+    worst_hh = pd.Timestamp(worst.t).strftime("%H:%M")
+    first_obj, best_obj, worst_obj = _objective(first), _objective(best), _objective(worst)
+    # Pencere içi en iyi–en kötü yayılımı (yalnız gerçek taranan değerlerden).
+    spread = (
+        100.0 * (worst_obj - best_obj) / worst_obj if worst_obj > 0 else 0.0
+    )
     if best.t == first.t or first_obj <= best_obj:
-        recommendation = f"Seçili kalkış saati ({best_hh} UTC) taranan pencerede en düşük {unit}."
+        recommendation = (
+            f"Seçili kalkış saati ({best_hh} UTC) taranan pencerede en düşük {unit}. "
+            f"En riskli saat {worst_hh} UTC olurdu; en iyi ile arasında %{spread:.0f} fark var."
+        )
     else:
         pct = 100.0 * (first_obj - best_obj) / first_obj if first_obj > 0 else 0.0
         recommendation = (
             f"En düşük {unit} {best_hh} UTC'de; ilk saate göre %{pct:.0f} daha düşük. "
-            f"Yükü o saate kaydırmak {unit}ini azaltır."
+            f"Pencerenin en riskli saati {worst_hh} UTC (en iyiden %{spread:.0f} yüksek). "
+            f"Yükü {best_hh}'e kaydırmak {unit}ini azaltır."
         )
     return schemas.DepartureScanResponse(
         points=points, best_departure=best,
         objective="total_cost_usd" if persona is not None else "risk_exposure",
         recommendation=recommendation,
+    )
+
+
+@app.post("/narrate", response_model=schemas.NarrateResponse)
+def narrate_facts(req: schemas.NarrateRequest) -> schemas.NarrateResponse:
+    """Gerçek model sayılarını (facts) Türkçe düzyazıya çevirir (NARRATION).
+
+    LLM açık ve çıktı sayısal doğrulamadan geçerse `source` model adını taşır;
+    aksi halde `fallback=true` + deterministik şablon metni döner. Bu endpoint
+    KENDİ sayısını üretmez — yalnız çağıranın verdiği gerçek değerleri anlatır.
+    """
+    text = narrate_mod.narrate(req.kind, req.facts)
+    if text is not None:
+        return schemas.NarrateResponse(text=text, source=get_config().narration.model)
+    return schemas.NarrateResponse(
+        text=narrate_mod.deterministic_summary(req.facts),
+        source="deterministic",
+        fallback=True,
     )
 
 

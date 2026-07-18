@@ -278,6 +278,18 @@
     }
     box.append(el("p", "note", note ||
       "Karşı-olgu yeniden skorlama; değerler görelidir, mutlak olay/can sayısı değildir."));
+
+    // Doğal dil özeti — yalnız bu karttaki gerçek sayılardan.
+    const facts = {
+      "Risk (önce, 0-100)": seg.before.risk_score,
+      "Risk (sonra, 0-100)": seg.after.risk_score,
+      "Risk değişimi (puan)": seg.after.risk_score - seg.before.risk_score,
+    };
+    if (seg.before.ksi_score != null && seg.after.ksi_score != null) {
+      facts["KSI yüzdelik (önce)"] = seg.before.ksi_score;
+      facts["KSI yüzdelik (sonra)"] = seg.after.ksi_score;
+    }
+    box.append(window.RR.narrateWidget("simulate", facts));
   }
 
   window.RR.city = { setTab, loadPriority, loadBacktest, loadSimulate };

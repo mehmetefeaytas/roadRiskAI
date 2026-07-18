@@ -128,3 +128,25 @@ def test_departure_scan(client) -> None:
     costs = [p["total_cost_usd"] for p in data["points"]]
     assert all(c is not None for c in costs)
     assert data["best_departure"]["total_cost_usd"] == min(costs)
+
+
+def test_narrate_fallback_when_llm_off(client) -> None:
+    # Varsayılan: narration kapalı → deterministik fallback, yeni sayı yok.
+    r = client.post("/narrate", json={"kind": "simulate", "facts": {"risk": 71.4}})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["source"] == "deterministic" and d["fallback"] is True
+    assert "71.4" in d["text"]
+
+
+def test_narrate_success_uses_model_name(client, monkeypatch) -> None:
+    from roadrisk.api import main as main_mod
+
+    monkeypatch.setattr(
+        main_mod.narrate_mod, "narrate", lambda kind, facts: "20 segment tarandı."
+    )
+    r = client.post("/narrate", json={"kind": "report", "facts": {"n": 20}})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["fallback"] is False and d["source"].startswith("qwen")
+    assert "NARRATION" in d["note"]

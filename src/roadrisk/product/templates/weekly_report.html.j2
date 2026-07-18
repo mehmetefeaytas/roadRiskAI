@@ -17,6 +17,12 @@
   .rule { background: #E0E7FF; color: #3730A3; }
   .honesty { background: #F8FAFC; border-left: 4px solid #4F46E5; padding: .8rem 1rem;
              font-size: .85rem; margin-top: 2rem; }
+  .narration { background: #F0F9FF; border: 1px solid #BAE6FD; border-radius: 10px;
+               padding: 1rem 1.2rem; margin: 1.2rem 0; }
+  .narration p { margin: .3rem 0 0; font-size: .95rem; }
+  .ai-badge { display: inline-block; background: #0369A1; color: #fff; font-size: .68rem;
+              font-weight: 700; letter-spacing: .03em; padding: .12rem .5rem;
+              border-radius: 999px; }
   .muted { color: #6B7280; font-size: .8rem; }
   .printbtn { position: fixed; top: 1rem; right: 1rem; background: #4F46E5; color: #fff;
               border: none; border-radius: 8px; padding: .5rem .9rem; font-size: .85rem;
@@ -35,6 +41,15 @@
 <h1>RoadRisk AI — Haftalık Güvenlik Brifingi</h1>
 <p class="muted">Bölge: {{ region }} · Hafta başlangıcı: {{ week_start }} ·
 Referans zaman: {{ t_ref }} · Sıralama: {{ "KSI (şiddet-ağırlıklı)" if ranking == "ksi" else "P(kaza)" }}</p>
+
+{% if narration %}
+<div class="narration">
+  <span class="ai-badge">🤖 DOĞAL DİL ÖZETİ</span>
+  <p>{{ narration }}</p>
+  <p class="muted">qwen2.5 ile üretildi — yalnız gerçek model çıktılarından; her sayı
+  sayısal doğrulama filtresinden geçti. LLM kapalıysa bu kutu görünmez, rapor değişmez.</p>
+</div>
+{% endif %}
 
 <h2>1. Öncelikli {{ items|length }} segment</h2>
 <table>
@@ -76,6 +91,12 @@ göremez (kaza geçmişi yok):</p>
   <tr><td>{{ row.label }}</td><td>{{ row.model }}</td><td>{{ row.hotspot }}</td></tr>
   {% endfor %}
 </table>
+<p class="muted">Metriklerin anlamı: <em>İsabet oranı</em> = Top-N listesindeki kaç segmentin
+o ay en az bir kaza aldığı; <em>kaza/KSI yakalama %</em> = ayın tüm kazalarının (KSI'de
+şiddet-ağırlıklı) ne kadarının listeye düştüğü; <em>kaldıraç</em> = rastgele segment seçimine
+göre kaç kat daha isabetli. Klasik hotspot, geçmiş 3 yılın ham kaza sayımına göre sıralar;
+model saatlik zaman + hava + yol koşullarını da kullanır. İki liste dürüstçe karşılaştırılır —
+kazanan uydurulmaz.</p>
 <p class="muted">Kaynak: reports/backtest.json (rolling-origin, gerçek gerçekleşmelere karşı).</p>
 {% else %}
 <p class="muted">Backtest raporu henüz üretilmedi (`make backtest`).</p>

@@ -40,6 +40,40 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+function narrateWidget(kind, facts) {
+  // Sonuç kartlarına eklenen "Doğal dilde açıkla" düğmesi + NARRATION kutusu.
+  // /narrate yalnız verilen gerçek sayıları düzyazıya çevirir; LLM kapalıysa
+  // deterministik özet döner. Her iki durumda da "AI/özet" etiketi görünür.
+  const wrap = el("div"); wrap.style.cssText = "margin-top:10px";
+  const btn = el("button", null, "🤖 Doğal dilde açıkla");
+  btn.style.cssText = "background:#0369A1;color:#fff;border:none;border-radius:8px;" +
+    "padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer";
+  const out = el("div"); out.hidden = true;
+  out.style.cssText = "margin-top:8px;background:#F0F9FF;border:1px solid #BAE6FD;" +
+    "border-radius:10px;padding:10px 12px";
+  btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "🤖 Yazılıyor…";
+    try {
+      const d = await jpost(`${API}/narrate`, { kind, facts });
+      out.replaceChildren();
+      const badge = el("span", null, d.fallback ? "🤖 ÖZET" : "🤖 AI İLE YAZILDI");
+      badge.style.cssText = "display:inline-block;background:#0369A1;color:#fff;" +
+        "font-size:10px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:999px";
+      const p = el("p", null, d.text);
+      p.style.cssText = "margin:6px 0 0;font-size:13px;line-height:1.5;color:#0C2A3A";
+      const src = el("p", null, d.fallback
+        ? "LLM devrede değil — deterministik özet (gerçek sayılar; yeni sayı yok)."
+        : `${d.source} · yalnız gerçek sayılardan; sayısal doğrulamadan geçti.`);
+      src.style.cssText = "margin:6px 0 0;font-size:11px;color:#5B7488";
+      out.append(badge, p, src); out.hidden = false; btn.hidden = true;
+    } catch (e) {
+      btn.disabled = false; btn.textContent = "🤖 Doğal dilde açıkla";
+      toast("Doğal dil özeti alınamadı.");
+    }
+  };
+  wrap.append(btn, out);
+  return wrap;
+}
 function riskColor(s) {
   const stops = [[0, [23, 166, 115]], [40, [230, 167, 0]], [70, [242, 102, 43]], [100, [220, 39, 67]]];
   s = Math.max(0, Math.min(100, s));
@@ -630,7 +664,7 @@ function resetForRegion() {
 }
 
 window.RR = {
-  API, state, bus, map, el, riskColor, crimeColor,
+  API, state, bus, map, el, riskColor, crimeColor, narrateWidget,
   isoNow, dateNow, isoAt, tw, toast, jget, jpost, withRegion,
   refreshSegments, refreshWeather, selectSegment, focusSegment, clearFocus,
   resetForRegion, paintTime, onTimeChanged, slider, tryLocalBasemap, mountBasemap,

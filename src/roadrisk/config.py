@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,24 @@ class WeatherAlertsConfig(BaseModel):
     storm_weather_code: int = 95     # WMO ≥95 = gök gürültülü fırtına
 
 
+class NarrationConfig(BaseModel):
+    """Doğal dil özet (narration) katmanı — yerel LLM (ollama/qwen2.5).
+
+    Katman YALNIZCA gerçek model sayılarını Türkçe düzyazıya çevirir; YENİ SAYI
+    üretmez. Üç savunma hattı: (1) kısıtlı prompt, (2) sayısal doğrulama filtresi
+    (`narrate._validate_numbers` — beyaz listede olmayan sayı içeren çıktı
+    reddedilir), (3) graceful fallback (LLM kapalı/hatalı → deterministik metin).
+    Varsayılan KAPALI: commit'lenen artifact'lar deterministik kalır; çalışan
+    instance `narration.enabled` veya `ROADRISK_LLM_ENABLED` ile açılır.
+    """
+
+    enabled: bool = False
+    base_url: str = "http://localhost:11434"     # ollama varsayılan
+    model: str = "qwen2.5:7b-instruct"
+    timeout_s: float = 30.0
+    temperature: float = 0.2                     # düşük — yeniden ifade, yaratım değil
+
+
 class Paths(BaseModel):
     raw: str = "data/raw"
     interim: str = "data/interim"
@@ -216,6 +234,7 @@ class Config(BaseModel):
     weather_variables: list[str] = Field(default_factory=list)
     weather_grid_step_deg: float = 0.0
     weather_alerts: WeatherAlertsConfig = Field(default_factory=WeatherAlertsConfig)
+    narration: NarrationConfig = Field(default_factory=NarrationConfig)
 
     paths: Paths = Field(default_factory=Paths)
 
@@ -305,6 +324,12 @@ class Settings(BaseSettings):
     # PeMS (trafik hacmi) kimlik bilgileri — yalnız .env'den, asla commit edilmez.
     pems_username: str | None = None
     pems_password: str | None = None
+    # Narration LLM'i için env override (NarrationConfig.enabled ile çift-kademe;
+    # env True ise narration açılır — ROADRISK_LLM_ENABLED=1 veya LLM_ENABLED=1).
+    llm_enabled: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("ROADRISK_LLM_ENABLED", "LLM_ENABLED"),
+    )
 
 
 @lru_cache(maxsize=1)

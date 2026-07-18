@@ -364,3 +364,28 @@ class SimulateResponse(BaseModel):
     )
     mode: str = "replay"
     overrides: dict
+
+
+class NarrateRequest(BaseModel):
+    """Doğal dil özeti isteği: gerçek sayıları etiketli sözlük olarak taşır."""
+
+    kind: str = Field("report", description="report|simulate|pricing|departure")
+    # {etiket: değer} — değerler GERÇEK model çıktıları (sayı veya kısa metin).
+    facts: dict[str, str | float | int]
+
+
+class NarrateResponse(BaseModel):
+    """Doğal dil özeti yanıtı — NARRATION etiketli.
+
+    `source="qwen2.5:7b-instruct"` → LLM üretti (yalnız gerçek sayılardan, sayısal
+    doğrulamadan geçti). `source="deterministic"` + `fallback=true` → LLM kapalı/
+    erişilemez/doğrulama başarısız; metin sabit şablondan üretildi.
+    """
+
+    text: str
+    source: str
+    fallback: bool = False
+    note: str = (
+        "NARRATION: doğal dil özeti yalnız gerçek model çıktılarını yeniden ifade "
+        "eder; yeni sayı üretmez, sayısal doğrulama filtresinden geçer."
+    )

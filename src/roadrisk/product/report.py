@@ -57,6 +57,41 @@ def _backtest_rows() -> list[dict] | None:
     return rows or None
 
 
+def _narration(
+    items: list[dict], emerging: list[dict], backtest: list[dict] | None,
+    payload: dict, cfg: Config,
+) -> str | None:
+    """Rapordaki GERÇEK sayılardan doğal dil özeti (narration) üretir (varsa).
+
+    Yalnız gerçek değerler facts'e girer; narrate katmanı yeni sayı üretemez ve
+    LLM kapalıysa None döner (template özet kutusunu gizler).
+    """
+    from roadrisk.product import narrate as narrate_mod
+
+    if not items:
+        return None
+    top = items[0]
+    facts: dict = {
+        "Öncelikli segment sayısı": len(items),
+        "En riskli segment kimliği": top.get("segment_id"),
+        "En riskli segment risk skoru (0-100)": top.get("risk_score"),
+        "En riskli segment KSI yüzdelik (0-100)": top.get("ksi_score"),
+        "Son 365 gün kaza sayısı (en riskli segment)": top.get("hist_crash_365d"),
+        "Yeni (emerging) risk adayı sayısı": len(emerging),
+        "Sıralama ölçütü": "KSI (şiddet-ağırlıklı)"
+        if payload.get("ranking") == "ksi" else "P(kaza)",
+    }
+    if top.get("factors"):
+        facts["En riskli segmentte baskın faktör"] = top["factors"][0].get("text")
+    if backtest:
+        by_label = {r["label"]: r for r in backtest}
+        cap = by_label.get("Kaza yakalama %")
+        if cap:
+            facts["Model kaza yakalama (%)"] = cap["model"]
+            facts["Hotspot kaza yakalama (%)"] = cap["hotspot"]
+    return narrate_mod.narrate("report", facts, cfg)
+
+
 def render_report(
     payload: dict, week_start: str, cfg: Config, out_path: Path
 ) -> Path:
@@ -67,14 +102,18 @@ def render_report(
     )
     tpl = env.get_template("weekly_report.html.j2")
     items = payload["items"]
+    emerging = [it for it in items if it.get("emerging")]
+    backtest = _backtest_rows()
+    narration = _narration(items, emerging, backtest, payload, cfg)
     html = tpl.render(
         region=cfg.region_name,
         week_start=week_start,
         t_ref=payload["t"],
         ranking=payload["ranking"],
         items=items,
-        emerging=[it for it in items if it.get("emerging")],
-        backtest=_backtest_rows(),
+        emerging=emerging,
+        backtest=backtest,
+        narration=narration,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
