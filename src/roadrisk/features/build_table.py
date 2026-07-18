@@ -172,7 +172,9 @@ def _add_temporal(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
 
     years = range(cfg.date_start.year, cfg.date_end.year + 1)
     us_holidays = holidays.US(years=list(years))
-    df["is_holiday"] = dates.map(lambda d: d in us_holidays).astype(int)
+    # Tatil kontrolü satır başına değil TEKİL tarih başına (27k satırda ~100×).
+    holiday_dates = {d for d in dates.unique() if d in us_holidays}
+    df["is_holiday"] = dates.isin(holiday_dates).astype(int)
 
     # Döngüsel (cyclic) kodlama — saat/gün/ay'ın periyodik yapısı ağaçlara daha
     # anlamlı gelsin (23:00 ile 00:00 komşu olsun).
@@ -272,21 +274,60 @@ def _add_historical(df: pd.DataFrame, matched: pd.DataFrame) -> pd.DataFrame:
 
 
 def _add_neighbor_history(
-    df: pd.DataFrame, segments: gpd.GeoDataFrame, matched: pd.DataFrame
+    df: pd.DataFrame,
+    segments: gpd.GeoDataFrame,
+    matched: pd.DataFrame,
+    adj: tuple | None = None,
 ) -> pd.DataFrame:
     """Komşu segmentlerin sızıntı-güvenli son kaza sinyali (propagasyon).
 
     Her (segment, t) için, kavşak komşularının t'den önceki kaza sayıları
     toplanır (all-time + 30 gün). Bu, mekânsal risk yayılımını CatBoost'a taşır.
-    """
-    from roadrisk.features.adjacency import neighbor_map
 
-    nbrs = neighbor_map(segments)
+    İki yol (çıktıları BİREBİR aynı — test_features eşitlik testi):
+      * TEK zaman damgası (serving `score_all`): seyrek matvec —
+        `neigh = A @ hist_vektörü` (yalnız kazalı segmentler dolu). O(N) Python
+        döngüsü yerine tek çarpım (~135 ms → ~10 ms).
+      * Karışık zaman damgaları (eğitim tablosu): satır-genişletme yolu.
+
+    `adj`: önceden hesaplanmış `(csr_matrix, idx)` (RiskService önbelleği);
+    verilmezse gerektiğinde kurulur.
+    """
+    from roadrisk.features.adjacency import adjacency_csr, neighbor_map
+
     crash_arrays = _crash_arrays(matched)
     seg = df["segment_id"].to_numpy()
     ts = df["timestamp_utc"].to_numpy()
 
-    # Satırları komşularına genişlet, tek seferde say, geri topla.
+    uniq_ts = df["timestamp_utc"].unique()
+    if len(uniq_ts) == 1 and len(df) > 100:
+        # --- Hızlı yol: tek t → komşu toplamı = A @ hist (seyrek matvec). ---
+        a_mat, idx = adj if adj is not None else adjacency_csr(segments)
+        t0 = ts[0]
+        crashed = [s for s in crash_arrays if s in idx]
+        h_all = np.zeros(len(idx), np.float32)
+        h_30 = np.zeros(len(idx), np.float32)
+        if crashed:
+            c = _hist_counts(
+                np.array(crashed), np.full(len(crashed), t0), crash_arrays
+            )
+            pos = np.array([idx[s] for s in crashed])
+            h_all[pos] = c["all"]
+            h_30[pos] = c[30]
+        na = a_mat @ h_all
+        n30 = a_mat @ h_30
+        row_pos = np.array([idx.get(s, -1) for s in seg])
+        ok = row_pos >= 0
+        neigh_all = np.zeros(len(df), np.int64)
+        neigh_30d = np.zeros(len(df), np.int64)
+        neigh_all[ok] = np.rint(na[row_pos[ok]]).astype(np.int64)
+        neigh_30d[ok] = np.rint(n30[row_pos[ok]]).astype(np.int64)
+        df["neigh_crash_count"] = neigh_all
+        df["neigh_crash_30d"] = neigh_30d
+        return df
+
+    # --- Genel yol: satırları komşularına genişlet, tek seferde say, topla. ---
+    nbrs = neighbor_map(segments)
     exp_seg: list[str] = []
     exp_ts: list[np.datetime64] = []
     exp_row: list[int] = []

@@ -29,12 +29,13 @@ _LOCAL_TZ = "America/Los_Angeles"
 
 @dataclass
 class STGNNService:
-    """STGNN günlük-ilçe risk servisi (önbellekli grid)."""
+    """STGNN günlük risk servisi (önbellekli grid; ilçe VEYA tüm ağ)."""
 
     segment_ids: list[str]
     dates: list[str]            # 'YYYY-MM-DD' sıralı
     risk_grid: np.ndarray       # [T, N] 0–100 göreli risk
     date_index: dict[str, int]
+    scope: str = "district"     # "district" | "full" (checkpoint'ten)
 
     @classmethod
     def load(cls, cfg: Config | None = None) -> STGNNService | None:
@@ -49,7 +50,10 @@ class STGNNService:
             return None
 
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-        data = stgnn_mod.build_st_dataset(cfg)
+        # Checkpoint hangi kapsamla eğitildiyse veri seti o kapsamla kurulur:
+        # district=None → TÜM AĞ (A100 tüm-ağ koşusu), dict → o bbox.
+        district = ckpt.get("district", stgnn_mod.DISTRICT)
+        data = stgnn_mod.build_st_dataset(cfg, district=district)
         if data["segment_ids"] != ckpt["segment_ids"]:
             logger.warning(
                 "STGNN segment sırası checkpoint ile uyuşmuyor; STGNN servisi kapalı."
@@ -62,24 +66,48 @@ class STGNNService:
         ei = torch.tensor(data["edge_index"], dtype=torch.long)
 
         model = stgnn_mod.build_model(x.shape[2], ckpt["hidden"])
-        model.load_state_dict(ckpt["state_dict"])
+        # Colab tüm-ağ checkpoint'i katmanları g1/g2 adlandırır; yerel sınıf
+        # gcn1/gcn2 kullanır — anahtarlar yüklemede eşlenir (mimari birebir aynı).
+        state = {
+            k.replace("g1.", "gcn1.", 1).replace("g2.", "gcn2.", 1)
+            if (k.startswith("g1.") or k.startswith("g2.")) else k: v
+            for k, v in ckpt["state_dict"].items()
+        }
+        model.load_state_dict(state)
         model.train(False)
+        # Parçalı çıkarım: tüm-ağ (27k segment × 911 gün) GRU'su tek geçişte
+        # ~10+ GB ister; 128 günlük parçalar + taşınan gizli durum ile çıktı
+        # BİREBİR aynıdır (GRU ardışıktır) ve bellek sınırlı kalır.
+        chunk = 128
         with torch.no_grad():
-            probs = torch.sigmoid(model(xn, ei)).T.numpy()  # [T, N]
+            h = None
+            parts = []
+            for c0 in range(0, xn.shape[0], chunk):
+                c1 = min(c0 + chunk, xn.shape[0])
+                sp = [
+                    model.act(model.gcn2(model.act(model.gcn1(xn[t], ei)), ei))
+                    for t in range(c0, c1)
+                ]
+                o, h = model.gru(torch.stack(sp, 1), h)
+                parts.append(torch.sigmoid(model.head(o).squeeze(-1)).T)  # [chunk, N]
+            probs = torch.cat(parts, 0).numpy()  # [T, N]
 
         # Yüzdelik (percentile) → 0–100 göreli risk (nadir olasılıklar görünür olsun).
         flat = rankdata(probs.reshape(-1), method="average") / probs.size * 100.0
         grid = flat.reshape(probs.shape).astype(np.float32)
 
+        scope = "full" if district is None else "district"
         logger.info(
-            "STGNN servisi hazır: %d segment × %d gün (merkez koridor, günlük).",
+            "STGNN servisi hazır: %d segment × %d gün (%s, günlük).",
             grid.shape[1], grid.shape[0],
+            "TÜM AĞ" if scope == "full" else "merkez koridor",
         )
         return cls(
             segment_ids=data["segment_ids"],
             dates=data["dates"],
             risk_grid=grid,
             date_index={d: i for i, d in enumerate(data["dates"])},
+            scope=scope,
         )
 
     def score(self, t: pd.Timestamp) -> pd.DataFrame:

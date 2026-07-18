@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from roadrisk.api import schemas
@@ -70,6 +70,18 @@ def _resolve_time(t: datetime) -> tuple[pd.Timestamp, str]:
 def _clamp_time(t: datetime) -> pd.Timestamp:
     """Geriye dönük yardımcı: yalnız çözülen zamanı döner."""
     return _resolve_time(t)[0]
+
+
+def _cache_headers(response: Response, mode: str) -> None:
+    """Replay yanıtları değişmez (geçmiş veri) → tarayıcı önbelleğine izin ver.
+
+    Kaydırıcıda ileri-geri gezinme aynı URL'leri üretir; `max-age` sayesinde
+    tekrar istek hiç ağa çıkmaz. Forecast içerikleri tazedir → no-store.
+    """
+    if mode == "replay":
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    else:
+        response.headers["Cache-Control"] = "no-store"
 
 
 def _scored(ts: pd.Timestamp) -> pd.DataFrame:
@@ -143,7 +155,13 @@ async def lifespan(app: FastAPI):
     _state.clear()
 
 
-app = FastAPI(title="RoadRisk AI", version="0.2.0", lifespan=lifespan)
+# orjson: 27k feature'lık GeoJSON serileştirmesi standart json'dan ~5× hızlı.
+from fastapi.responses import ORJSONResponse  # noqa: E402
+
+app = FastAPI(
+    title="RoadRisk AI", version="0.3.0", lifespan=lifespan,
+    default_response_class=ORJSONResponse,
+)
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
@@ -169,15 +187,22 @@ def health() -> schemas.HealthResponse:
 def models() -> dict:
     """Kullanılabilir modeller ve kapsamları (arayüz model seçici için)."""
     out = [{"key": "catboost", "label": "CatBoost — saatlik, tüm ağ", "scope": "all"}]
-    if _state.get("stgnn") is not None:
+    stgnn = _state.get("stgnn")
+    if stgnn is not None:
+        full = getattr(stgnn, "scope", "district") == "full"
         out.append(
-            {"key": "stgnn", "label": "STGNN — günlük, merkez koridor", "scope": "district"}
+            {
+                "key": "stgnn",
+                "label": "STGNN — günlük, tüm ağ" if full else "STGNN — günlük, merkez koridor",
+                "scope": "all" if full else "district",
+            }
         )
     return {"models": out}
 
 
 @app.get("/segments")
 def segments(
+    response: Response,
     t: datetime = Query(..., description="ISO zaman damgası"),
     bbox: str | None = Query(None, description="west,south,east,north"),
     model: str = Query("catboost", pattern="^(catboost|stgnn)$"),
@@ -192,6 +217,7 @@ def segments(
     import numpy as np
 
     ts, mode = _resolve_time(t)
+    _cache_headers(response, mode)
     if model == "stgnn":
         stgnn = _state.get("stgnn")
         if stgnn is None:
@@ -287,8 +313,9 @@ def _weather_at(ts: pd.Timestamp, mode: str = "replay") -> dict:
 
 
 @app.get("/weather", response_model=schemas.WeatherResponse)
-def weather(t: datetime = Query(...)) -> schemas.WeatherResponse:
+def weather(response: Response, t: datetime = Query(...)) -> schemas.WeatherResponse:
     ts, mode = _resolve_time(t)
+    _cache_headers(response, mode)
     return schemas.WeatherResponse(
         t=ts.to_pydatetime(), mode=mode, **_weather_at(ts, mode)
     )
@@ -296,12 +323,14 @@ def weather(t: datetime = Query(...)) -> schemas.WeatherResponse:
 
 @app.get("/risk/{segment_id}")
 def risk(
+    response: Response,
     segment_id: str,
     t: datetime = Query(...),
     detail: bool = Query(False),
 ) -> dict:
     """Tek segment-zaman için risk skoru + SHAP açıklaması (+ opsiyonel detay)."""
     ts, mode = _resolve_time(t)
+    _cache_headers(response, mode)
     svc = _state["svc"]
     if segment_id not in set(svc.segments["segment_id"]):
         raise HTTPException(404, f"Segment bulunamadı: {segment_id}")

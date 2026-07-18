@@ -50,14 +50,22 @@ _WX_FEATS = ["precipitation", "rain", "snowfall", "temperature_2m", "wind_speed_
 # --------------------------------------------------------------------------- #
 
 
-def _district_segments(segments: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """DISTRICT bbox içinde merkezi olan segmentleri seçer."""
+def _district_segments(
+    segments: gpd.GeoDataFrame, district: dict | None = None
+) -> gpd.GeoDataFrame:
+    """`district` bbox içinde merkezi olan segmentleri seçer.
+
+    ``district=None`` → filtre YOK (tüm ağ; A100 tüm-ağ checkpoint'leri için).
+    Parametre verilmezse modül varsayılanı `DISTRICT` kullanılır (geri uyumlu).
+    """
+    if district is None:
+        return segments.reset_index(drop=True)
     centroids = segments.geometry.to_crs(3857).centroid.to_crs(4326)
     cx = centroids.x
     cy = centroids.y
     mask = (
-        (cy >= DISTRICT["south"]) & (cy <= DISTRICT["north"])
-        & (cx >= DISTRICT["west"]) & (cx <= DISTRICT["east"])
+        (cy >= district["south"]) & (cy <= district["north"])
+        & (cx >= district["west"]) & (cx <= district["east"])
     )
     return segments[mask].reset_index(drop=True)
 
@@ -93,8 +101,13 @@ def _daily_weather(cfg: Config) -> pd.DataFrame:
     return wx.groupby("date", as_index=False).agg(agg)
 
 
-def build_st_dataset(cfg: Config | None = None) -> dict:
-    """Alt-graf için günlük ST veri setini üretir (leakage-safe) ve döndürür.
+# Geri uyumluluk için nöbetçi: build_st_dataset(district=None) "tüm ağ" demek
+# olduğundan, "parametre verilmedi → modül DISTRICT'i" ayrımı nöbetçiyle yapılır.
+_DISTRICT_DEFAULT = object()
+
+
+def build_st_dataset(cfg: Config | None = None, district: dict | None = _DISTRICT_DEFAULT) -> dict:  # type: ignore[assignment]
+    """Alt-graf (veya `district=None` ile TÜM AĞ) için günlük ST veri seti.
 
     Dönüş: edge_index [2,E], x [T,N,F], y [T,N], segment_ids, dates, feature_names.
     """
@@ -102,7 +115,9 @@ def build_st_dataset(cfg: Config | None = None) -> dict:
     segments = predict_mod._load_segments(cfg)
     matched = predict_mod._load_matched(cfg)
 
-    sub = _district_segments(segments)
+    if district is _DISTRICT_DEFAULT:
+        district = DISTRICT
+    sub = _district_segments(segments, district)
     seg_ids = sub["segment_id"].tolist()
     seg_index = {sid: i for i, sid in enumerate(seg_ids)}
     n_nodes = len(seg_ids)

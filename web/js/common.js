@@ -398,10 +398,23 @@ slider.addEventListener("input", () => { tw().idx = +slider.value; paintTime(); 
 slider.addEventListener("change", () => { tw().idx = +slider.value; onTimeChanged(); });
 
 const playBtn = document.getElementById("playBtn");
+function prefetchNext() {
+  // Oynatmada bir SONRAKİ adımı arka planda ısıt: yanıt tarayıcı önbelleğine
+  // (Cache-Control) girer ve sunucu saat-önbelleği dolar → oynatma takılmaz.
+  const t = tw();
+  const nextIdx = (t.idx + state.stepHours) % t.hours;
+  const b = map.getBounds().pad(0.3);
+  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
+    .map(v => v.toFixed(5)).join(",");
+  const inc = "interval" + (state.crime ? ",crime" : "");
+  fetch(`${API}/segments?t=${encodeURIComponent(isoAt(nextIdx))}&bbox=${bbox}` +
+        `&model=${state.model}&include=${inc}`).catch(() => {});
+}
 function tick() {
   const t = tw();
   t.idx = (t.idx + state.stepHours) % t.hours;
   slider.value = t.idx; onTimeChanged();
+  prefetchNext();
 }
 playBtn.addEventListener("click", () => {
   state.playing = !state.playing;

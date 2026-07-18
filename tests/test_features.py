@@ -184,3 +184,48 @@ def test_negative_sampling_segment_matched_modu() -> None:
     # Saat-of-day dağılımı pozitiflerinkiyle sınırlı (8 veya 17).
     hours = pd.DatetimeIndex(neg["timestamp_utc"]).hour
     assert set(hours) <= {8, 17}
+
+
+def test_neighbor_history_hizli_yol_esitligi() -> None:
+    """Tek-t (matvec) yolu ile genel (genişletme) yol BİREBİR aynı sonucu vermeli."""
+    segs = pd.DataFrame(
+        {
+            "segment_id": ["a", "b", "c", "d"],
+            # a-b-c bir düğümü paylaşır (1); c-d başka düğümü (2).
+            "u": [1, 1, 1, 2],
+            "v": [10, 11, 2, 12],
+        }
+    )
+    t = pd.Timestamp("2022-06-01 10:00", tz="UTC")
+    matched = pd.DataFrame(
+        {
+            "segment_id": ["b", "b", "c", "d"],
+            "crash_dt_utc": [
+                t - pd.Timedelta(days=3),
+                t - pd.Timedelta(days=45),
+                t - pd.Timedelta(days=1),
+                t - pd.Timedelta(days=10),
+            ],
+        }
+    )
+    # 150+ satır → hızlı yol tetiklenir (aynı t, len>100).
+    rows = pd.DataFrame(
+        {"segment_id": ["a", "b", "c", "d"] * 40,
+         "timestamp_utc": [t] * 160}
+    )
+    fast = build_table._add_neighbor_history(rows.copy(), segs, matched)
+    # Genel yolu zorla: iki farklı t ver, sonra yalnız t satırlarını karşılaştır.
+    rows2 = rows.copy()
+    rows2 = pd.concat(
+        [rows2, pd.DataFrame({"segment_id": ["a"],
+                              "timestamp_utc": [t + pd.Timedelta(hours=1)]})],
+        ignore_index=True,
+    )
+    slow = build_table._add_neighbor_history(rows2, segs, matched).iloc[:160]
+    assert fast["neigh_crash_count"].tolist() == slow["neigh_crash_count"].tolist()
+    assert fast["neigh_crash_30d"].tolist() == slow["neigh_crash_30d"].tolist()
+    # Aritmetik sağlama: a'nın komşuları b,c → all=3+1=4? b'nin 2 + c'nin 1 = 3+...
+    by = fast.iloc[:4].set_index("segment_id")
+    assert by.loc["a", "neigh_crash_count"] == 3  # b(2) + c(1)
+    assert by.loc["a", "neigh_crash_30d"] == 2    # b(1, 3g) + c(1, 1g)
+    assert by.loc["d", "neigh_crash_count"] == 1  # yalnız c

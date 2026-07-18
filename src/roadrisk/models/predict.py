@@ -39,6 +39,7 @@ class RiskService:
     poi: pd.DataFrame | None = None
     exposure: pd.DataFrame | None = None
     bands: object | None = None  # UncertaintyBands | None
+    adj: tuple | None = None     # (csr_matrix, idx) — komşu matvec önbelleği
 
     @classmethod
     def load(cls, cfg: Config | None = None) -> RiskService:
@@ -58,6 +59,10 @@ class RiskService:
         exposure = load_exposure(cfg) if "est_hourly_volume" in feats else None
         unc_path = baseline.MODELS_DIR / baseline.UNCERTAINTY_FILE
         bands = UncertaintyBands.from_json(unc_path) if unc_path.exists() else None
+        # Komşuluk CSR'ı bir kez kurulur (her score_all çağrısında değil).
+        from roadrisk.features.adjacency import adjacency_csr
+
+        adj = adjacency_csr(segments)
         logger.info(
             "RiskService yüklendi: %d segment, %d eşleşmiş kaza, %d öznitelik, "
             "POI=%s, exposure=%s, belirsizlik=%s",
@@ -74,6 +79,7 @@ class RiskService:
             poi=poi,
             exposure=exposure,
             bands=bands,
+            adj=adj,
         )
 
     def _feature_frame(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
@@ -88,7 +94,7 @@ class RiskService:
         )
         base = build_table._add_road(base, self.segments)
         base = build_table._add_historical(base, self.matched)
-        base = build_table._add_neighbor_history(base, self.segments, self.matched)
+        base = build_table._add_neighbor_history(base, self.segments, self.matched, adj=self.adj)
         base = build_table._add_interactions(base)
         base = self._add_context(base)
         return base
@@ -158,7 +164,7 @@ class RiskService:
         )
         base = build_table._add_road(base, self.segments)
         base = build_table._add_historical(base, self.matched)
-        base = build_table._add_neighbor_history(base, self.segments, self.matched)
+        base = build_table._add_neighbor_history(base, self.segments, self.matched, adj=self.adj)
         base = build_table._add_interactions(base)
         base = self._add_context(base)
         x = baseline.prepare_x(base, self.features)

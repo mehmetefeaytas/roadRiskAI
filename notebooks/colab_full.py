@@ -1,3 +1,8 @@
+# RoadRisk AI — STGNN TUM-AG A100 egitimi (v3 / U2).
+# Colab'a yapistirilir; oncesinde: !pip -q install torch_geometric holidays catboost
+# Girdi: segments_stgnn.parquet, matched_stgnn.parquet, weather.parquet (/content'e yukle).
+# CIKTI: /content/stgnn_full_ckpt.pt — egitim biter bitmez AYNI HUCREDE indirilir
+# (gecen kosuda VM kapaninca agirliklar kaybolmustu; bu kez indirme otomatik).
 import time, numpy as np, pandas as pd, torch
 from collections import defaultdict
 from torch import nn
@@ -10,7 +15,8 @@ dev = 'cuda' if torch.cuda.is_available() else 'cpu'
 print('DEVICE:', dev, torch.cuda.get_device_name(0) if dev == 'cuda' else '')
 
 DS, DE = pd.Timestamp('2021-01-01'), pd.Timestamp('2023-06-30')
-DISTRICT = dict(north=37.800, south=37.760, east=-122.390, west=-122.450)  # merkez koridor
+DISTRICT = None  # TUM AG — bolge filtresi yok (v2'de 6725-seg kutuydu)
+HIDDEN = 48
 STATIC = ['length_m', 'maxspeed_kph', 'sinuosity', 'junction_degree', 'oneway']
 WX = ['precipitation', 'rain', 'snowfall', 'temperature_2m', 'wind_speed_10m']
 
@@ -18,9 +24,12 @@ seg = pd.read_parquet('/content/segments_stgnn.parquet')
 mc = pd.read_parquet('/content/matched_stgnn.parquet')
 wx = pd.read_parquet('/content/weather.parquet')
 
-m = ((seg.seg_lat >= DISTRICT['south']) & (seg.seg_lat <= DISTRICT['north']) &
-     (seg.seg_lon >= DISTRICT['west']) & (seg.seg_lon <= DISTRICT['east']))
-sub = seg[m].reset_index(drop=True)
+if DISTRICT is not None:
+    m = ((seg.seg_lat >= DISTRICT['south']) & (seg.seg_lat <= DISTRICT['north']) &
+         (seg.seg_lon >= DISTRICT['west']) & (seg.seg_lon <= DISTRICT['east']))
+    sub = seg[m].reset_index(drop=True)
+else:
+    sub = seg.reset_index(drop=True)
 sid = sub.segment_id.tolist()
 idx = {s: i for i, s in enumerate(sid)}
 Nn = len(sid)
@@ -35,7 +44,7 @@ for lst in n2s.values():
             if a != b:
                 edges.add((a, b))
 ei = np.array(sorted(edges), dtype=np.int64).T if edges else np.zeros((2, 0), np.int64)
-print('alt-graf:', Nn, 'segment', ei.shape[1], 'kenar')
+print('graf:', Nn, 'segment', ei.shape[1], 'kenar')
 
 dates = pd.date_range(DS, DE, freq='D').date
 Tn = len(dates); d2t = {d: i for i, d in enumerate(dates)}
@@ -85,20 +94,60 @@ class STGNN(nn.Module):
         o, _ = s.gru(torch.stack(sp, 1)); return s.head(o).squeeze(-1)
 
 torch.manual_seed(42)
-net = STGNN(Fn, 48).to(dev)
+net = STGNN(Fn, HIDDEN).to(dev)
 pw = ((yt[:split] == 0).sum() / (yt[:split].sum() + 1e-6)).detach()
 lf = nn.BCEWithLogitsLoss(pos_weight=pw); opt = torch.optim.Adam(net.parameters(), lr=0.005, weight_decay=1e-4)
-tm = torch.zeros(Tn, dtype=torch.bool, device=dev); tm[:split] = True
+amp = torch.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=(dev == 'cuda'))
+
+# Parcali BPTT: tum-ag GRU tek sekansta 40GB'a sigmaz (45GB istiyor) ->
+# 128 gunluk parcalar, gizli durum parcalar arasi detach ile tasinir.
+CHUNK = 128
+
+def chunk_logits(t0i, t1i, h):
+    sp = [net.act(net.g2(net.act(net.g1(xn[t], eit)), eit)) for t in range(t0i, t1i)]
+    o, h2 = net.gru(torch.stack(sp, 1), h)
+    return net.head(o).squeeze(-1).T, h2  # (chunk, N), hidden
+
 net.train(True)
-for ep in range(150):
-    opt.zero_grad(); lt = net(xn, eit).T; loss = lf(lt[tm], yt[tm]); loss.backward(); opt.step()
+EPOCHS = 150
+for ep in range(EPOCHS):
+    opt.zero_grad(); h = None; tot = 0.0
+    for c0 in range(0, split, CHUNK):
+        c1 = min(c0 + CHUNK, split)
+        with amp:
+            lt, h = chunk_logits(c0, c1, h)
+            loss = lf(lt, yt[c0:c1]) * ((c1 - c0) / split)
+        loss.backward(); h = h.detach(); tot += float(loss.item())
+    opt.step()
     if (ep + 1) % 25 == 0:
-        print('epoch %d/150 loss=%.4f (%.0fs)' % (ep + 1, loss.item(), time.time() - t0))
+        gb = torch.cuda.max_memory_allocated() / 1e9 if dev == 'cuda' else 0
+        print('epoch %d/%d loss=%.4f (%.0fs, %.1f GB)' % (ep + 1, EPOCHS, tot, time.time() - t0, gb))
 net.train(False)
-with torch.no_grad():
-    pr = torch.sigmoid(net(xn, eit)).T.cpu().numpy()
+with torch.no_grad(), amp:
+    h = None; parts = []
+    for c0 in range(0, Tn, CHUNK):
+        c1 = min(c0 + CHUNK, Tn)
+        lt, h = chunk_logits(c0, c1, h)
+        parts.append(torch.sigmoid(lt.float()).cpu())
+    pr = torch.cat(parts, 0).numpy()  # (T, N)
 yn = y; yte = yn[split:].reshape(-1); pte = pr[split:].reshape(-1)
 base = float(yte.mean()); stg = float(average_precision_score(yte, pte)) if yte.sum() else float('nan')
+
+# --- ONCE KAYDET + INDIR (VM kopmasina karsi) — kiyas sonra ---
+ckpt = dict(
+    state_dict={k: v.cpu() for k, v in net.state_dict().items()},
+    mean=mean.cpu(), std=std.cpu(), segment_ids=sid,
+    feature_names=feats, dates=[str(d) for d in dates],
+    hidden=HIDDEN, district=DISTRICT,
+)
+torch.save(ckpt, '/content/stgnn_full_ckpt.pt')
+print('checkpoint kaydedildi (%.1f MB)' % (__import__('os').path.getsize('/content/stgnn_full_ckpt.pt') / 1e6))
+try:
+    from google.colab import files
+    files.download('/content/stgnn_full_ckpt.pt')
+    print('INDIRME TETIKLENDI — tarayici kaydetsin.')
+except Exception as e:
+    print('indirme tetiklenemedi:', e)
 
 from catboost import CatBoostClassifier
 xc = ((X - mean.cpu().numpy()) / std.cpu().numpy())
@@ -107,8 +156,7 @@ cb.fit(xc[:split].reshape(-1, Fn), yn[:split].reshape(-1))
 pc = cb.predict_proba(xc[split:].reshape(-1, Fn))[:, 1]
 cat = float(average_precision_score(yte, pc)) if yte.sum() else float('nan')
 
-torch.save(net.state_dict(), '/content/stgnn_weights.pt')
-print('\n=== SONUC (A100, merkez koridor %d segment) ===' % Nn)
+print('\n=== SONUC (A100, TUM AG %d segment) ===' % Nn)
 print('test pozitif segment-gun:', int(yte.sum()), '| taban oran: %.4e' % base)
 print('STGNN    PR-AUC=%.4f  lift=%.1fx' % (stg, stg / base if base else 0))
 print('CatBoost PR-AUC=%.4f  lift=%.1fx' % (cat, cat / base if base else 0))
