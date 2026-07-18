@@ -58,7 +58,7 @@ class TestRegionMerge:
         cfg = config_mod.load_config(region="los_angeles")
         assert "Los Angeles" in cfg.region_name
         assert cfg.place is None
-        assert cfg.bbox.north == 34.077
+        assert cfg.bbox.north == 34.105  # v3.1 genişletilmiş merkez kuşak
         # Bölge dosyasında olmayan anahtarlar tabandan gelir.
         assert cfg.date_start.year == 2021
         assert cfg.personas  # taban personas korunur

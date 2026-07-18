@@ -2,13 +2,16 @@
 # Bölgeyi değiştirmek için `place` (veya `bbox`) ve tarih aralığını güncellemeniz yeterlidir.
 
 # --- Bölge ---
-region_name: "San Francisco, California"
-# osmnx için birincil sorgu (yer adı). bbox ile de filtrelenir.
-place: "San Francisco, California, USA"
+# v3.1: alan güneye doğru ölçülü genişletildi — Daly City, Colma, Brisbane,
+# South San Francisco ve San Bruno'nun kuzeyi dahil (kuzey/batı/doğu su ile
+# sınırlı olduğundan yalnız güney genişler). Şehir poligonu artık yetmediği
+# için place kapalı; graf bbox'tan kurulur.
+region_name: "San Francisco ve Çevresi, California"
+place: null
 # Sınırlayıcı kutu (WGS84). [north, south, east, west]
 bbox:
   north: 37.833
-  south: 37.703
+  south: 37.630
   east: -122.348
   west: -122.527
 
@@ -78,6 +81,13 @@ crime:
   kernel_sigma_m: 150.0
   cutoff_m: 450.0
   serve_model: false        # true → rota maliyetinde indeks yerine model skoru
+  # DÜRÜSTLÜK: SFPD kayıtları yalnız SF şehir sınırlarını kapsar; genişletilmiş
+  # bölgenin şehir dışı kısmında (Daly City, Colma, Brisbane, SSF, San Bruno)
+  # indeks 0 görünür — bu "veri yok" demektir, "güvenli" değil.
+  coverage_note: >-
+    Suç verisi (SFPD) yalnız San Francisco şehir sınırlarını kapsar; Daly City,
+    Colma, Brisbane, South San Francisco ve San Bruno'da suç skoru 0 görünür —
+    bu bölgelerde veri YOKTUR, 0 güvenli anlamına gelmez.
   category_weights:         # listede olmayan kategoriler indekse girmez
     "Homicide": 1.0
     "Robbery": 1.0

@@ -1,15 +1,19 @@
-# Los Angeles — Downtown ilçesi (bölge-değişimi kanıtı, Faz 9 / WP9).
-# Sınırlı bbox: tüm LA ~500k+ kenar olur; demo bütçesi için Downtown çevresi.
+# Los Angeles — merkez bölge (bölge-değişimi kanıtı, Faz 9 / WP9).
+# v3.1: Downtown'dan ölçülü genişletildi — Hollywood, Koreatown, Silver Lake /
+# Echo Park, Boyle Heights ve USC/Exposition Park dahil. Doğu sınırı bilinçli
+# olarak ~Indiana St'te (-118.185) tutuldu: ötesi (East LA) LAPD değil LA
+# Sheriff yetki alanıdır ve LAPD suç verisinde GÖRÜNMEZ (dürüstlük).
+# Tüm LA ~500k+ kenar olur; demo bütçesi için merkez kuşak.
 # Kullanım:
 #   ROADRISK_REGION=los_angeles ROADRISK_MODELS_DIR=models/la \
 #     make data features train
-region_name: "Los Angeles (Downtown), California"
+region_name: "Los Angeles (Merkez), California"
 place: null          # place çözümü kapalı → bbox'tan graf kurulur
 bbox:
-  north: 34.077
-  south: 34.010
-  east: -118.200
-  west: -118.290
+  north: 34.105
+  south: 33.990
+  east: -118.185
+  west: -118.340
 
 # Veri yolları SF verisinden ayrılır (SF önbelleği bozulmaz).
 models_dir: "models/la"
@@ -28,6 +32,13 @@ crime:
   kernel_sigma_m: 150.0
   cutoff_m: 450.0
   serve_model: false
+  # DÜRÜSTLÜK: LAPD verisi yalnız Los Angeles ŞEHRİ yetki alanını kapsar;
+  # bbox içindeki olası yetki-dışı cepler (ör. West Hollywood sınırı) veride
+  # görünmez. Doğu sınırı East LA'yı (LASD) dışarıda bırakacak şekilde seçildi.
+  coverage_note: >-
+    Suç verisi (LAPD) yalnız Los Angeles şehri yetki alanını kapsar; bbox
+    içindeki LAPD-dışı ceplerde suç skoru 0 görünür — bu "veri yok" demektir,
+    güvenli anlamına gelmez.
   field_map:
     date: date_occ
     time_hhmm: time_occ

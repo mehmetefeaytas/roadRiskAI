@@ -490,7 +490,11 @@ document.querySelectorAll("#modelSeg button").forEach(btn => {
     state.model = btn.dataset.model;
     document.querySelectorAll("#modelSeg button").forEach(b =>
       b.setAttribute("aria-pressed", String(b === btn)));
-    toast(state.model === "stgnn" ? "STGNN — günlük, merkez koridor" : "CatBoost — saatlik, tüm ağ");
+    // DÜRÜSTLÜK: STGNN checkpoint'i eğitim anındaki şehir-içi ağı kapsar;
+    // v3.1'de genişletilen banliyö segmentlerinde STGNN skoru yoktur.
+    toast(state.model === "stgnn"
+      ? "STGNN — günlük; kapsam: eğitim anındaki şehir içi ağ"
+      : "CatBoost — saatlik, tüm ağ");
     refreshSegments();
   });
 });
@@ -506,6 +510,12 @@ document.getElementById("crimeToggle").addEventListener("click", async () => {
       toast(`Suç katmanı: ${m.label_tr}`);
       const label = document.querySelector("#legendCrime .label");
       if (label) label.textContent = m.method === "catboost_model" ? "Suç (model)" : "Suç (indeks)";
+      // DÜRÜSTLÜK: sağlayıcı yetki alanı bölgeden darsa (ör. şehir dışı
+      // banliyöler) kapsam notu kullanıcıya bir kez gösterilir.
+      if (m.coverage_note && label) {
+        label.title = m.coverage_note;
+        if (!state._coverageToasted) { toast(m.coverage_note); state._coverageToasted = true; }
+      }
     } catch (e) { toast("Suç katmanı açık"); }
   }
   refreshSegments();

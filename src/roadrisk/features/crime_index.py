@@ -109,7 +109,9 @@ def build_crime_index(cfg: Config | None = None) -> pd.DataFrame:
     rows.to_parquet(out_path)
     logger.info(
         "Suç indeksi yazıldı: %s (%d segment × %d bant)",
-        out_path, rows["segment_id"].nunique(), rows["band"].nunique(),
+        out_path,
+        rows["segment_id"].nunique(),
+        rows["band"].nunique(),
     )
     return rows
 
@@ -144,9 +146,7 @@ def kernel_density_by_band(
                 if not idx:
                     continue
                 d = np.linalg.norm(crime_xy[mask][idx] - seg_xy[i], axis=1)
-                density[i] = float(
-                    np.sum(w[idx] * np.exp(-(d**2) / (2.0 * sigma_m**2)))
-                )
+                density[i] = float(np.sum(w[idx] * np.exp(-(d**2) / (2.0 * sigma_m**2))))
         # Percentile: yalnız yoğunluğu >0 olanlar sıralanır; 0 → risk 0
         # (aksi halde "hiç olay yok" segmentleri taban yüzdelik alırdı).
         risk = np.zeros_like(density)
@@ -171,6 +171,7 @@ class CrimeIndex:
     """Bellekte tutulan bant→(segment→risk) sözlüğüyle O(1) suç riski servisi."""
 
     by_band: dict[str, dict[str, int]]
+    coverage_note: str | None = None
 
     @classmethod
     def load(cls, cfg: Config | None = None) -> CrimeIndex | None:
@@ -185,9 +186,11 @@ class CrimeIndex:
             band: dict(zip(g["segment_id"], g["crime_risk"], strict=True))
             for band, g in df.groupby("band")
         }
-        logger.info("CrimeIndex yüklendi: %d bant, %d segment.",
-                    len(by_band), df["segment_id"].nunique())
-        return cls(by_band=by_band)
+        logger.info(
+            "CrimeIndex yüklendi: %d bant, %d segment.", len(by_band), df["segment_id"].nunique()
+        )
+        note = cfg.crime.coverage_note if cfg.crime else None
+        return cls(by_band=by_band, coverage_note=note)
 
     def _band_map(self, t: pd.Timestamp) -> dict[str, int]:
         local = t.tz_convert("America/Los_Angeles")
@@ -203,22 +206,25 @@ class CrimeIndex:
 
     def meta(self) -> dict:
         """Yöntem beyanı — API /crime/meta için (dürüstlük)."""
-        return {
+        out = {
             "method": "historical_density_index",
             "label_tr": "Suç yoğunluğu (tarihsel indeks)",
             "description": (
-                "Geçmiş SFPD olay kayıtlarının kategori-ağırlıklı, zaman-bantlı "
+                "Geçmiş polis olay kayıtlarının kategori-ağırlıklı, zaman-bantlı "
                 "Gauss kernel yoğunluğunun bant içi yüzdelik sırası (0-100). "
                 "Bir tahmin modeli DEĞİLDİR; olasılık ifade etmez."
             ),
             "bands": all_bands(),
         }
+        if self.coverage_note:
+            # DÜRÜSTLÜK: veri sağlayıcının yetki alanı bölge bbox'ından darsa
+            # kapsam dışı segmentlerde 0 = "veri yok" demektir, "güvenli" değil.
+            out["coverage_note"] = self.coverage_note
+        return out
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     result = build_crime_index()
-    top = (
-        result.groupby("segment_id")["crime_risk"].mean().nlargest(10).round(1)
-    )
+    top = result.groupby("segment_id")["crime_risk"].mean().nlargest(10).round(1)
     logger.info("Ortalama suç riski en yüksek 10 segment:\n%s", top.to_string())

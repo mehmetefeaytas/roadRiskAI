@@ -1,6 +1,7 @@
-# RoadRisk AI v2
+# RoadRisk AI
 
-**Mekânsal-zamansal kaza + güvenlik riski platformu — San Francisco (LA bölge kanıtıyla)**
+**Mekânsal-zamansal kaza + güvenlik riski platformu — 5 Kaliforniya bölgesi tek API'de
+(SF ve çevresi, LA merkez, Oakland, Sacramento, San Jose)**
 
 Geleneksel yol güvenliği analizi **reaktiftir**: bir noktada kazaların yıllarca birikmesini
 bekler. RoadRisk AI **proaktif** alternatiftir — her ~100 m yol segmenti için kaza riskini
@@ -76,21 +77,27 @@ flowchart LR
 - **VARSAYIM (etiketli):** Rota maliyetindeki zaman/yakıt birim fiyatları; şehir içi
   sokakların hacim profili (aşağıda).
 
-## Metrikler (gerçek eğitimden — v2 final)
+## Metrikler (gerçek eğitimden — v3.1, genişletilmiş SF ağı: 37.309 segment)
 
 | Metrik | Değer |
 |---|---|
-| Zamansal holdout PR-AUC (P-kaza, sıralama tasarımı) | **0.9721** (taban 0.169, 5.77×) |
-| Mekânsal CV PR-AUC | 0.758 ± 0.354 (coğrafi genelleme zor — dürüst) |
-| Belirsizlik bandı ampirik kapsamı | **1.00** (hedef ≥0.90; muhafazakâr — v3'te 3-parça split + genişletme kalibrasyonu) |
-| KSI modeli (Tweedie) Spearman | 0.628; KSI-yakalama@%10 = 0.601 |
-| Backtest (12 ay, Top-20): model kaza yakalama | **%44.2** (610× rastgele) |
-| Backtest: klasik hotspot yakalama | **%48.1** (665×) — *hotspot hâlâ önde* |
+| Zamansal holdout PR-AUC (P-kaza, sıralama tasarımı) | **0.9400** (taban 0.162, lift 5.82×) |
+| Mekânsal CV PR-AUC | 0.890 ± 0.083 (genişletilmiş ağda belirgin iyileşme; v2'de 0.758 ± 0.354) |
+| Belirsizlik bandı ampirik kapsamı | **1.00** (hedef ≥0.90; muhafazakâr — 3-parça split + genişletme kalibrasyonu) |
+| KSI modeli (Tweedie) Spearman | 0.604; KSI-yakalama@%10 = 0.580 |
+| Backtest (12 ay, Top-20/37.309): model kaza yakalama | **%26.1** (486× rastgele) |
+| Backtest: klasik hotspot yakalama | **%29.1** (543×) — *hotspot hâlâ önde* |
 | Suç modeli vs indeks (H1 2023) | PR-AUC 0.199 vs 0.174 — varsayılan servis indeks |
+
+> Not: v2 (yalnız şehir içi, 27.633 segment) metrikleri git geçmişinde ve
+> `reports/` altında korunur; Top-20 yakalama yüzdeleri ağ büyüyünce doğal
+> olarak düşer (aynı 20 segment daha büyük havuzdan seçilir) — sayılar
+> karşılaştırılırken segment havuzu birlikte okunmalıdır.
 
 > 🔎 **En önemli dürüst bulgu:** v0.2'nin segment-eşlenmiş negatif örneklemesi tüm-şehir
 > sıralamasında modeli çökertmişti (yakalama %0.1 — backtest yakaladı, commit dff673d).
-> Örnekleme `random` tasarıma çevrilip yeniden eğitildi → %44.2. Yine de salt "gelecek ay
+> Örnekleme `random` tasarıma çevrilip yeniden eğitildi → %44.2 (v2 şehir-içi ağı;
+> v3.1 genişletilmiş ağda %26.1 — havuz büyüdü, oran düştü). Yine de salt "gelecek ay
 > nerede kaza olur" sorusunda 3-yıllık kaza sayımı (klasik hotspot) hâlâ birkaç puan
 > önde: modelin katma değeri koşul/zaman boyutu (saat, hava, kalkış planlama), tüm-ağ
 > skoru ve açıklanabilirlik; ham mekânsal yakalamada değil. Satış hikâyesi buna göre
@@ -139,13 +146,23 @@ farklı olsa da aynı indeks pipeline'ı çalışır. Doğrulanmış kaynaklar (
 | Bölge | Suç kaynağı | Pencere kaydı | Şema farkı |
 |---|---|---|---|
 | San Francisco | SFPD Socrata `wg3w-h783` | 324.216 → ağırlıklı 163.617 | tek datetime + düz lat/lon |
-| Los Angeles (Downtown) | LAPD Socrata `2nrs-mtv8` | 98.156 → ağırlıklı 57.399 | `date_occ` + `time_occ` (HHMM) |
+| Los Angeles (Merkez) | LAPD Socrata `2nrs-mtv8` | 115.471 (genişletilmiş bbox, temizlik sonrası) | `date_occ` + `time_occ` (HHMM) |
 | Oakland (Merkez) | CrimeWatch Socrata `ppgh-7dqv` | 171.919 | GeoJSON Point (`location`) |
 | Sacramento (Merkez) | **ArcGIS FeatureServer** (yıllık katmanlar) | 201.076 → ağırlıklı 31.540 | epoch dışı str datetime; kayıtların ~%43'ü kaynakta geometrisiz (etiketli) |
 | San Jose (Merkez) | — (dürüstçe kapalı) | — | SJPD nokta koordinatı YAYINLAMAZ (yalnız adres-blok); uydurma koordinat üretilmez |
 
 Beş bölgenin tümü eğitilmiş modellerle servis edilir (`/regions`); San Jose kaza-riski
 bölgesidir (suç katmanı kapalı, arayüzde düğme gizlenir).
+
+**Genişletilmiş alanlar (v3.1):** SF bölgesi güneye doğru Daly City, Colma, Brisbane,
+South San Francisco ve San Bruno'nun kuzeyini; LA bölgesi Downtown'a ek olarak
+Hollywood, Koreatown, Silver Lake/Echo Park, Boyle Heights ve USC/Exposition Park'ı
+kapsar. **Kapsam dürüstlüğü:** kaza verisi (CCRS) eyalet genelidir ve tüm alanı kapsar;
+suç verisi ise şehir polis teşkilatının yetki alanıyla sınırlıdır — SFPD şehir dışı
+banliyöleri, LAPD ise şehir-dışı cepleri KAPSAMAZ. Bu alanlarda suç skoru 0 görünür;
+bu "veri yok" demektir, "güvenli" değil. Not `/crime/meta.coverage_note` ile API'den
+beyan edilir ve arayüzde gösterilir. LA doğu sınırı bilinçli olarak Indiana St'te
+tutuldu: ötesi (East LA) LAPD değil LASD yetki alanıdır.
 
 ## Performans notları
 

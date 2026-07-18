@@ -1,9 +1,12 @@
 # San Francisco bölge profili — taban config.yaml zaten SF olduğundan bu dosya
 # yalnız açık belgeleme içindir (ROADRISK_REGION=san_francisco no-op'tur).
-region_name: "San Francisco, California"
-place: "San Francisco, California, USA"
+# v3.1: alan güneye genişletildi (Daly City, Colma, Brisbane, SSF, San Bruno
+# kuzeyi); place kapalı, graf bbox'tan kurulur. Suç kapsam notu için
+# config.yaml'daki crime.coverage_note'a bakın.
+region_name: "San Francisco ve Çevresi, California"
+place: null
 bbox:
   north: 37.833
-  south: 37.703
+  south: 37.630
   east: -122.348
   west: -122.527

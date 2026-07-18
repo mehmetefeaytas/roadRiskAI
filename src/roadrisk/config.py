@@ -93,6 +93,11 @@ class CrimeConfig(BaseModel):
     # Olay kategorisi → ağırlık; listede olmayan kategoriler indekse girmez.
     category_weights: dict[str, float] = Field(default_factory=dict)
     serve_model: bool = False  # True → rota maliyetinde indeks yerine model skoru
+    # DÜRÜSTLÜK: suç verisi çoğu şehirde yalnız o şehrin polis yetki alanını
+    # kapsar. Bölge bbox'ı yetki alanından genişse, kapsam dışı segmentlerde
+    # indeks 0 görünür — bu "güvenli" değil "veri yok" demektir. Bu not
+    # /crime/meta üzerinden UI'a ve API tüketicilerine beyan edilir.
+    coverage_note: str | None = None
 
 
 class RouteCostConfig(BaseModel):
@@ -198,9 +203,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
-def load_config(
-    path: str | Path | None = None, region: str | None = None
-) -> Config:
+def load_config(path: str | Path | None = None, region: str | None = None) -> Config:
     """config.yaml'ı (varsa bölge yaml'ıyla birleştirerek) okur ve doğrular.
 
     Bölge seçimi: `region` parametresi > `ROADRISK_REGION` ortam değişkeni.
