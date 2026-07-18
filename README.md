@@ -12,12 +12,11 @@ skorlar, **neden** riskli olduğunu açıklar (SHAP), belirsizliğini söyler ve
 
 | Persona | Soru | Teslimat |
 |---|---|---|
-| **Belediye / Vision Zero** (birincil) | "Sırada nereye, neden müdahale edelim?" | KSI-ağırlıklı Top-20 + emerging-risk rozeti + kural-tabanlı önlemler + backtest kanıtı + haftalık brifing |
-| **Yüksek değerli kargo filosu** (ikincil) | "Hangi rota, hangi saatte?" | Zaman+yakıt+kaza+**suç** maliyetini ($) minimize eden rota + kalkış-saati taraması |
-| **Sigorta** (üçüncül, yalnız API) | "Portföyümün maruziyeti ne?" | `/segments` `/risk` `/priority` `/backtest/summary` + örnek notebook |
+| **Belediye / Vision Zero** (birincil) | "Sırada nereye, neden müdahale edelim?" | KSI-ağırlıklı Top-20 + emerging-risk rozeti + kural-tabanlı önlemler + backtest kanıtı + haftalık brifing + **müdahale simülasyonu (what-if)** |
+| **Yüksek değerli kargo filosu** (ikincil) | "Hangi rota, hangi saatte?" | Zaman+yakıt+kaza+**suç** maliyetini ($) minimize eden rota + kalkış-saati önerisi + **toplu teslimat planlama (50-500 durak)** |
+| **Sigorta** (üçüncül) | "Bu adresin/rotanın maruziyeti ne? Hasar bağlamı?" | **Poliçe fiyatlama** (yıllık maruziyet → USD prim) + **hasar bağlamı** (yer-zaman risk persentili) — API + arayüz |
 
-Arayüzde üst şeritte mod anahtarı: **Şehir Güvenliği | Filo Operasyonları** (sigortanın
-arayüzü yoktur — bilinçli tasarım).
+Arayüzde üst şeritte mod anahtarı: **Şehir Güvenliği | Filo Operasyonları | Sigorta**.
 
 ## Güvenlik (suç) katmanı — filo senaryosunun kalbi
 
@@ -42,6 +41,31 @@ Kargo profilleri (`config.yaml → personas`): `standard` (λ=0.5, μ=0), `high_
 (λ=3, **μ=6**, zırhlı araç yakıtı), `hazmat` (λ=10, μ=1.5). λ, μ ≥ 0 → maliyet riskte
 monoton (property testli). Zaman/yakıt birim fiyatları **açık varsayımdır** (config),
 model çıktısı değildir; UI bunu söyler.
+
+## v4 — Persona ürünleştirme (yeni karar-destek yüzeyleri)
+
+Mevcut eğitilmiş modeller (retrain YOK) üç personaya dönük dört yeni yüzeye bağlandı:
+
+- **Kamu — müdahale simülasyonu (what-if)** `POST /simulate`: seçili segmentlerin
+  hız limiti / yol tipi / şerit sayısını bellekte değiştirip modeli **karşı-olgu**
+  (counterfactual) yeniden skorlar; ÖNCE/SONRA risk + KSI farkını döner. Feature
+  çerçevesi runtime kurulur (`segments.parquet`'e dokunulmaz); kaza geçmişi + komşu
+  propagasyonu değişmez. ⚠️ Skorlar **görelidir** (kalibre P(kaza) 0-100, KSI
+  yüzdelik); "önlenen kaza/can sayısı" gibi **mutlak birim üretilmez** (yanıt + UI beyanı).
+- **Filo — toplu rota planlama** `POST /route/batch`: depo + N durak (≤500) için tek
+  `annotate_risk` + N+1 `single_source_dijkstra` (maliyet matrisi + gerçek yol) →
+  **en-yakın-komşu + 2-opt** sezgisel sıralama. `method: "nn_2opt"` — optimal tur
+  **garanti edilmez** (beyan). Ayrıca `departure_scan` insan-okunur kalkış önerisi döner.
+- **Sigorta — fiyatlama + hasar bağlamı** `POST /pricing/exposure` (adres|rota|segment),
+  `POST /pricing/claim`: yıllık **maruziyet** = segment risklerinin 192-noktalı temsili
+  zaman ızgarasında (mevsim×gün×saat) zaman-ağırlıklı toplamı (gerçek modelden). Prim =
+  `base_rate + risk_load · maruziyet · profil` — katsayılar `config.yaml → pricing`
+  altında **açık aktüeryal varsayımdır** (modelden gelmez, `cost_model` deseni). Hasar
+  bağlamı: yer-zamanın risk skoru + **ağ persentili** (gerçek dağılımdan) + belirsizlik bandı.
+- **Ortak altyapı**: `GET /weather/alerts` (config eşikli **kural tabanlı** uyarı —
+  tahmin modeli değil), `GET /risk/{id}/monthly` (aylık risk trendi, segment kartı
+  mini-grafiği), haftalık brifingde `@media print` + "PDF olarak kaydet" (weasyprint
+  eklenmez). **CHP canlı feed** temporal tutarsızlık nedeniyle bilinçli kapsam dışı.
 
 ## Mimari
 
@@ -73,9 +97,14 @@ flowchart LR
   Akış altyapısı (Kafka/Spark/Triton) bilinçli kurulmadı.
 - **KURAL-TABANLI (etiketli):** Müdahale önerileri SHAP faktör ailesinden sabit kural
   tablosuyla türetilir; API'de `source: "rule_based"`, arayüzde "kural" rozeti.
+  Hava uyarıları (`/weather/alerts`) config eşikleriyle üretilir — tahmin modeli değil.
   Model çıktısı değildir, mühendislik etüdünün yerine geçmez.
-- **VARSAYIM (etiketli):** Rota maliyetindeki zaman/yakıt birim fiyatları; şehir içi
-  sokakların hacim profili (aşağıda).
+- **VARSAYIM (etiketli):** Rota maliyetindeki zaman/yakıt birim fiyatları; sigorta primi
+  taban+risk_yükü katsayıları (`config.yaml → pricing`, aktüeryal); şehir içi sokakların
+  hacim profili (aşağıda).
+- **GÖRELİ (etiketli):** What-if simülasyonu (`/simulate`) ve KSI skoru karşı-olgu/
+  yüzdelik farkı verir — **mutlak** önlenen kaza/can sayısı DEĞİLDİR (kalibre aktüeryal
+  veri olmadan uydurulmaz); toplu rota sıralaması sezgiseldir (`nn_2opt`, optimal değil).
 
 ## Metrikler (gerçek eğitimden — v3.1, genişletilmiş SF ağı: 37.309 segment)
 
@@ -258,3 +287,9 @@ Crontab örneği (her gün 06:00):
 - [x] **v2 WP7** — kural-tabanlı önlemler + KSI Top-N + haftalık brifing
 - [x] **v2 WP8** — iki modlu arayüz (Şehir Güvenliği | Filo Operasyonları)
 - [x] **v2 WP9** — bölge değişimi (LA), insurance notebook, dokümantasyon
+- [x] **v3 / v3.1** — çoklu-bölge API (5 şehir), PMTiles, Pareto rota, STGNN tüm-ağ,
+  SF+LA alan genişletme + suç kapsam beyanı
+- [x] **v4/K1** — kamu müdahale simülasyonu (what-if, karşı-olgu skorlama; göreli)
+- [x] **v4/F1** — filo toplu rota planlama (NN+2-opt sezgisel) + kalkış önerisi
+- [x] **v4/S1** — sigorta poliçe fiyatlama + hasar bağlamı (API + arayüz)
+- [x] **v4/O1** — hava uyarıları (kural), aylık risk trendi, PDF (print) — CHP feed kapsam dışı
