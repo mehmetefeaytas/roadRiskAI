@@ -258,6 +258,11 @@ function onSegmentClick(sid, latlng) {
     window.RR.fleet.addBatchPoint([latlng.lat, latlng.lng]);
     return;
   }
+  // Sigorta modunda yol üstüne tıklama = adres/rota/hasar noktası.
+  if (state.mode === "insurance" && latlng && window.RR.insurance) {
+    window.RR.insurance.addPoint(latlng);
+    return;
+  }
   selectSegment(sid);
 }
 

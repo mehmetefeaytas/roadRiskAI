@@ -775,6 +775,96 @@ def route_batch(
     return schemas.BatchPlanResponse(**result)
 
 
+def _nearest_segment(r: RegionState, lat: float, lng: float) -> str | None:
+    """Verilen koordinata en yakın segment (centroid öklit mesafesi)."""
+    best, best_d = None, float("inf")
+    for sid, (clat, clng) in r.centroids.items():
+        d = (clat - lat) ** 2 + (clng - lng) ** 2
+        if d < best_d:
+            best, best_d = sid, d
+    return best
+
+
+def _resolve_pricing_segments(
+    r: RegionState, req: schemas.PricingExposureRequest, ts: pd.Timestamp
+) -> tuple[list[str], str]:
+    """İstekten segment listesini çözer: segment_ids | route | address."""
+    if req.segment_ids:
+        valid = set(r.svc.segments["segment_id"])
+        missing = [s for s in req.segment_ids if s not in valid]
+        if missing:
+            raise HTTPException(404, f"Segment bulunamadı: {missing[:5]}")
+        return req.segment_ids, "segment_ids"
+    if req.origin is not None and req.dest is not None:
+        scored = _scored(r, ts)
+        risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+        result = safe_route.compute_routes(
+            r.svc, r.graph,
+            origin=(req.origin.lat, req.origin.lng),
+            dest=(req.dest.lat, req.dest.lng),
+            t=ts, crime=r.crime, risk_map=risk_map,
+        )
+        if result is None:
+            raise HTTPException(422, "Rota bulunamadı (maruziyet için).")
+        seg_ids = [s["segment_id"] for s in result["fastest"]["segments"]]
+        return seg_ids, "route"
+    if req.address is not None:
+        sid = _nearest_segment(r, req.address.lat, req.address.lng)
+        if sid is None:
+            raise HTTPException(422, "Adrese yakın segment bulunamadı.")
+        return [sid], "address"
+    raise HTTPException(422, "segment_ids | address | (origin+dest) verilmeli.")
+
+
+@app.post("/pricing/exposure", response_model=schemas.PricingExposureResponse)
+def pricing_exposure(
+    req: schemas.PricingExposureRequest,
+    response: Response,
+    region: str | None = Query(None),
+) -> schemas.PricingExposureResponse:
+    """Adres/rota/segment listesi → yıllık risk maruziyeti + USD prim tahmini.
+
+    Maruziyet gerçek modelden (zaman-ağırlıklı ızgara); prim config aktüeryal
+    varsayımlarıyla (base_rate + risk_load·maruziyet·profil) — yanıtta beyan.
+    """
+    from roadrisk.models import pricing as pricing_mod
+
+    r = _r(region)
+    ts, mode = _resolve_time(req.t, r)
+    _cache_headers(response, mode)
+    seg_ids, resolved_from = _resolve_pricing_segments(r, req, ts)
+    exp = pricing_mod.annual_exposure(r.svc, seg_ids, r.cfg)
+    pr = pricing_mod.price_policy(exp["total_exposure_km"], r.cfg, req.profile)
+    return schemas.PricingExposureResponse(
+        **exp, pricing=pr, resolved_from=resolved_from, mode=mode
+    )
+
+
+@app.post("/pricing/claim", response_model=schemas.PricingClaimResponse)
+def pricing_claim(
+    req: schemas.PricingClaimRequest,
+    response: Response,
+    region: str | None = Query(None),
+) -> schemas.PricingClaimResponse:
+    """Hasar bağlamı: bildirilen yer-zamanın risk skoru + ağ persentili + bandı."""
+    from roadrisk.models import pricing as pricing_mod
+
+    r = _r(region)
+    ts, mode = _resolve_time(req.t, r)
+    _cache_headers(response, mode)
+    sid = req.segment_id
+    if sid is None and req.address is not None:
+        sid = _nearest_segment(r, req.address.lat, req.address.lng)
+    if sid is None:
+        raise HTTPException(422, "segment_id veya address verilmeli.")
+    try:
+        ctx = pricing_mod.claim_context(r.svc, sid, ts)
+    except KeyError as err:
+        raise HTTPException(404, f"Segment bulunamadı: {sid}") from err
+    ctx["mode"] = mode
+    return schemas.PricingClaimResponse(**ctx)
+
+
 @app.post("/simulate", response_model=schemas.SimulateResponse)
 def simulate(
     req: schemas.SimulateRequest,

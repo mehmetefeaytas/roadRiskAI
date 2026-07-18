@@ -300,6 +300,7 @@
     <div class="card mode" id="modeSwitch" role="group" aria-label="Ürün modu">
       <button data-mode="city" aria-pressed="true"><span class="ic">🏛</span> Şehir Güvenliği</button>
       <button data-mode="fleet" aria-pressed="false"><span class="ic">🚚</span> Filo Operasyonları</button>
+      <button data-mode="insurance" aria-pressed="false"><span class="ic">🛡</span> Sigorta</button>
     </div>
     <select id="regionSel" class="card" aria-label="Bölge" hidden
             style="padding:8px 10px;font-family:var(--sans);font-weight:600;font-size:12.5px;color:var(--ink);border:1px solid var(--line)"></select>
@@ -522,6 +523,50 @@
     </section>
   </aside>
 
+  <!-- ==================== SİGORTA ==================== -->
+  <aside class="panel" id="insurancePanel" data-active="false">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="pricing">Fiyatlama</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="claim">Hasar bağlamı</button>
+    </div>
+
+    <section class="tabpane" data-tab="pricing" data-active="true">
+      <p class="hint">Adres veya rota için <b>yıllık risk maruziyeti</b> + tahmini prim.
+        Maruziyet gerçek modelden (zaman-ağırlıklı ızgara); prim = taban + risk yükü ·
+        maruziyet · profil — katsayılar <b>aktüeryal varsayımdır</b>, modelden gelmez.</p>
+      <div class="cargo" id="insInputMode" role="group" aria-label="Girdi türü">
+        <button data-imode="address" aria-pressed="true">Adres<small>tek nokta</small></button>
+        <button data-imode="route">Rota<small>başlangıç→varış</small></button>
+      </div>
+      <div class="cargo" id="insProfile" role="group" aria-label="Poliçe profili">
+        <button data-profile="personal" aria-pressed="true">Kişisel<small>çarpan 1.0</small></button>
+        <button data-profile="commercial">Ticari<small>çarpan 1.6</small></button>
+      </div>
+      <div class="field"><label id="insP1Label">Adres</label>
+        <div class="val" id="insP1">— (haritaya tıklayın)</div></div>
+      <div class="field" id="insP2Field" hidden><label>Varış</label>
+        <div class="val" id="insP2">—</div></div>
+      <div class="btnrow">
+        <button class="action" id="insReset">Temizle</button>
+        <button class="action primary" id="insGo" disabled>Prim hesapla</button>
+      </div>
+      <div id="insResult" hidden></div>
+    </section>
+
+    <section class="tabpane" data-tab="claim">
+      <p class="hint">Hasar doğrulama desteği: bildirilen <b>yeri</b> (haritaya tıklayın) ve
+        <b>zamanı</b> (kaydırıcı) seçin — o andaki risk skoru, ağ persentili
+        ("bu nokta o saatte %X. persentildeydi") ve belirsizlik bandı gösterilir.</p>
+      <div class="field"><label>Konum</label>
+        <div class="val" id="insClaimP">— (haritaya tıklayın)</div></div>
+      <div class="btnrow">
+        <button class="action" id="insClaimReset">Temizle</button>
+        <button class="action primary" id="insClaimGo" disabled>Bağlamı getir</button>
+      </div>
+      <div id="insClaimResult" hidden></div>
+    </section>
+  </aside>
+
   <div class="timebar">
     <button class="play" id="playBtn" aria-label="Oynat">▶</button>
     <div class="tstack">
@@ -540,9 +585,10 @@
   <!-- Yerel PMTiles basemap (opsiyonel; yüklenemezse raster zincirine düşülür) -->
   <script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=9"></script>
-  <script src="js/city.js?v=9"></script>
-  <script src="js/fleet.js?v=9"></script>
-  <script src="app.js?v=9"></script>
+  <script src="js/common.js?v=10"></script>
+  <script src="js/city.js?v=10"></script>
+  <script src="js/fleet.js?v=10"></script>
+  <script src="js/insurance.js?v=10"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

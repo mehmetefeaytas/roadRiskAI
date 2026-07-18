@@ -120,6 +120,31 @@ class PersonaConfig(BaseModel):
     value_of_time_usd_per_min: float | None = None
 
 
+class PricingProfile(BaseModel):
+    """Poliçe profili: risk yükü çarpanı (kişisel/ticari)."""
+
+    load_multiplier: float = 1.0
+
+
+class PricingConfig(BaseModel):
+    """Sigorta poliçe fiyatlama VARSAYIMLARI (aktüeryal — modelden gelmez).
+
+    DÜRÜSTLÜK: prim = base_rate + risk_load · maruziyet_km · profil_çarpanı.
+    `base_rate_usd` ve `risk_load_usd_per_exposure_km` açık, kullanıcı-ayarlı
+    aktüeryal katsayılardır (model çıktısı DEĞİLDİR) ve UI + API yanıtında öyle
+    beyan edilir. Maruziyet skoru gerçek modelden (kalibre P(kaza)) türetilir.
+    """
+
+    base_rate_usd: float = 250.0
+    risk_load_usd_per_exposure_km: float = 45.0
+    profiles: dict[str, PricingProfile] = Field(
+        default_factory=lambda: {
+            "personal": PricingProfile(load_multiplier=1.0),
+            "commercial": PricingProfile(load_multiplier=1.6),
+        }
+    )
+
+
 class Paths(BaseModel):
     raw: str = "data/raw"
     interim: str = "data/interim"
@@ -168,6 +193,7 @@ class Config(BaseModel):
 
     route_cost: RouteCostConfig = Field(default_factory=RouteCostConfig)
     personas: dict[str, PersonaConfig] = Field(default_factory=dict)
+    pricing: PricingConfig = Field(default_factory=PricingConfig)
     crime: CrimeConfig | None = None
     # Bölge model artifact dizini (repo köküne göre). None → kural:
     # san_francisco→models/, diğer bölgeler→models/<slug> (resolve_models_dir).

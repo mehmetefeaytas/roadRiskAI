@@ -235,6 +235,62 @@ class BatchPlanResponse(BaseModel):
     mode: str = "replay"
 
 
+class PricingExposureRequest(BaseModel):
+    """Maruziyet + prim isteği. segment_ids | address | (origin+dest)'ten biri."""
+
+    t: datetime
+    profile: str = "personal"
+    segment_ids: list[str] | None = Field(default=None, max_length=500)
+    address: LatLng | None = None
+    origin: LatLng | None = None
+    dest: LatLng | None = None
+
+
+class ExposureSegment(BaseModel):
+    segment_id: str
+    mean_risk: float
+    length_m: float
+    exposure_km: float
+
+
+class PricingResult(BaseModel):
+    """Prim dökümü. base_rate/load config aktüeryal varsayımıdır (model değil)."""
+
+    profile: str
+    base_rate_usd: float
+    load_multiplier: float
+    risk_load_usd: float
+    premium_usd: float
+    note: str
+
+
+class PricingExposureResponse(BaseModel):
+    segments: list[ExposureSegment]
+    total_exposure_km: float
+    mean_risk: float
+    n_timestamps: int
+    method: str  # time_weighted_grid (beyan)
+    pricing: PricingResult
+    resolved_from: str  # segment_ids | address | route
+    mode: str = "replay"
+
+
+class PricingClaimRequest(BaseModel):
+    t: datetime
+    segment_id: str | None = None
+    address: LatLng | None = None
+
+
+class PricingClaimResponse(BaseModel):
+    segment_id: str
+    t: datetime
+    risk_score: int = Field(ge=0, le=100)
+    network_percentile: float
+    interval: list[int] | None = None
+    note: str
+    mode: str = "replay"
+
+
 class HotspotItem(BaseModel):
     segment_id: str
     risk_score: int

@@ -73,6 +73,19 @@ personas:
     mu_crime_usd_per_km: 1.5
     fuel_l_per_100km: 28.0
 
+# --- Sigorta poliçe fiyatlama (AKTÜERYAL VARSAYIM — modelden gelmez) ---
+# DÜRÜSTLÜK: prim = base_rate + risk_load · maruziyet_km · profil_çarpanı.
+# base_rate ve risk_load açık, kullanıcı-ayarlı aktüeryal katsayılardır; maruziyet
+# skoru gerçek modelden (kalibre P(kaza), zaman-ağırlıklı) türetilir.
+pricing:
+  base_rate_usd: 250.0                    # yıllık taban prim (poliçe başına, varsayım)
+  risk_load_usd_per_exposure_km: 45.0     # maruziyet-km başına risk yükü (varsayım)
+  profiles:
+    personal:
+      load_multiplier: 1.0
+    commercial:
+      load_multiplier: 1.6                # ticari kullanım daha yüksek maruziyet
+
 # --- Suç katmanı (SFPD olay kayıtları — GERÇEK VERİ) ---
 # DÜRÜSTLÜK: Bu katman bir tahmin modeli değil, geçmiş olayların şiddet-ağırlıklı
 # zaman-bantlı kernel yoğunluğunun yüzdelik sırasıdır (0-100 göreli indeks).

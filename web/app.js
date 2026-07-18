@@ -1,6 +1,6 @@
-/* RoadRisk AI — önyükleme + mod yönlendirici (#city | #fleet).
-   Tek motor, iki lens: Şehir Güvenliği (belediye) | Filo Operasyonları (kargo).
-   Sigorta üçüncü müşteridir ve yalnız API kullanır (arayüzü yoktur). */
+/* RoadRisk AI — önyükleme + mod yönlendirici (#city | #fleet | #insurance).
+   Tek motor, üç lens: Şehir Güvenliği (belediye) | Filo Operasyonları (kargo) |
+   Sigorta (poliçe fiyatlama + hasar bağlamı). */
 
 "use strict";
 
@@ -14,15 +14,17 @@
       b.setAttribute("aria-pressed", String(b.dataset.mode === name)));
     document.getElementById("cityPanel").dataset.active = String(name === "city");
     document.getElementById("fleetPanel").dataset.active = String(name === "fleet");
+    document.getElementById("insurancePanel").dataset.active = String(name === "insurance");
     if (window.location.hash !== "#" + name) window.location.hash = name;
 
-    // Paylaşılan segment kartı tek DOM'dur; aktif modun paneline taşınır.
+    // Paylaşılan segment kartı tek DOM'dur; city/fleet modunda aktif panele
+    // taşınır. Sigorta modunun kendi arayüzü var — kartı taşımaz.
     const card = document.getElementById("segCard");
     const hint = document.getElementById("segHint");
     if (name === "city") {
       const pane = document.querySelector('#cityPanel .tabpane[data-tab="segment"]');
       pane.append(hint, card);
-    } else {
+    } else if (name === "fleet") {
       document.getElementById("fsegMount").append(hint, card);
       window.RR.fleet.renderPoints();
     }
@@ -79,7 +81,7 @@
   }
   window.addEventListener("hashchange", () => {
     const h = window.location.hash.replace("#", "");
-    if ((h === "city" || h === "fleet") && h !== state.mode) setMode(h);
+    if (["city", "fleet", "insurance"].includes(h) && h !== state.mode) setMode(h);
   });
 
   /* --- başlangıç --- */
@@ -129,7 +131,8 @@
     const primarySlug = (state.regions.find(rg => rg.primary) || {}).key || "san_francisco";
     window.RR.tryLocalBasemap(primarySlug);
 
-    const initial = window.location.hash === "#fleet" ? "fleet" : "city";
+    const hInit = window.location.hash.replace("#", "");
+    const initial = ["fleet", "insurance"].includes(hInit) ? hInit : "city";
     setMode(initial);
     await window.RR.refreshSegments();
     window.RR.refreshWeather();
