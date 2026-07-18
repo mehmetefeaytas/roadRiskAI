@@ -4,7 +4,8 @@
 "use strict";
 
 (function city() {
-  const { API, state, bus, map, el, riskColor, isoNow, toast, jget, jpost } = window.RR;
+  const { API, state, bus, map, el, riskColor, isoNow, toast, jget, jpost,
+          reportButton, openReportArchive } = window.RR;
 
   const panel = document.getElementById("cityPanel");
 
@@ -69,6 +70,21 @@
   document.getElementById("briefBtn").addEventListener("click", () => {
     window.open(window.RR.withRegion(`${API}/report/weekly`), "_blank");
   });
+
+  // Öncelik paneline: yönetici brifingi (çok modlu) + rapor arşivi düğmeleri.
+  (function priorityActions() {
+    const anchor = document.getElementById("briefBtn").parentElement;
+    if (!anchor) return;
+    const row = el("div"); row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px";
+    row.appendChild(reportButton("executive",
+      () => ({ t: isoNow(), n: 20 }), "📄 Yönetici brifingi"));
+    const arch = el("button", null, "🗂 Rapor arşivi");
+    arch.style.cssText = "background:#0F766E;color:#fff;border:none;border-radius:8px;" +
+      "padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer";
+    arch.addEventListener("click", () => openReportArchive());
+    row.appendChild(arch);
+    anchor.insertAdjacentElement("afterend", row);
+  })();
 
   /* --- Müdahale kartları (segment kartının altına) --- */
   bus.on("segment-selected", (sid, exp) => {
@@ -182,6 +198,9 @@
       "ve what-if simülasyonu — statik bir hotspot bunları veremez."));
     box.append(el("p", "note",
       "Kaynak: reports/backtest.json (gerçek gerçekleşmelere karşı rolling-origin). Sayılar masajlanmaz."));
+
+    // Zengin backtest doğrulama raporu (bölümlü doğal dil + skorbord + aylık trend).
+    box.append(reportButton("backtest", () => ({})));
   }
 
   /* --- Müdahale simülasyonu (what-if) --- */
@@ -230,14 +249,17 @@
     const overrides = { maxspeed_kph: +$("simSpeed").value };
     if ($("simHighway").value) overrides.highway = $("simHighway").value;
     if ($("simLanes").value) overrides.lanes = +$("simLanes").value;
+    const simReq = { segment_ids: [sid], t: isoNow(), overrides };
     let data;
     try {
-      data = await jpost(`${API}/simulate`,
-        { segment_ids: [sid], t: isoNow(), overrides });
+      data = await jpost(`${API}/simulate`, simReq);
     } catch (e) { toast("Simülasyon başarısız — API çalışıyor mu?"); return; }
+    lastSimReq = simReq;
     renderSimResult(data.segments[0], data.note);
     window.RR.focusSegment(sid);
   });
+
+  let lastSimReq = null;  // son simülasyon isteği (rapor butonu için)
 
   function gauge(label, score) {
     const g = el("div", "simg");
@@ -289,7 +311,10 @@
       facts["KSI yüzdelik (önce)"] = seg.before.ksi_score;
       facts["KSI yüzdelik (sonra)"] = seg.after.ksi_score;
     }
-    box.append(window.RR.narrateWidget("simulate", facts));
+    const nrow = el("div"); nrow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+    nrow.append(window.RR.narrateWidget("simulate", facts));
+    if (lastSimReq) nrow.append(reportButton("simulate", () => lastSimReq));
+    box.append(nrow);
   }
 
   window.RR.city = { setTab, loadPriority, loadBacktest, loadSimulate };

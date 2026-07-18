@@ -89,7 +89,7 @@ def _narration(
         if cap:
             facts["Model kaza yakalama (%)"] = cap["model"]
             facts["Hotspot kaza yakalama (%)"] = cap["hotspot"]
-    return narrate_mod.narrate("report", facts, cfg)
+    return narrate_mod.narrate("report", facts, cfg, detail=True)
 
 
 def render_report(
@@ -107,6 +107,8 @@ def render_report(
     narration = _narration(items, emerging, backtest, payload, cfg)
     html = tpl.render(
         region=cfg.region_name,
+        generated_at=None,  # deterministik artifact: duvar-saati damgası yok
+        title="Haftalık Güvenlik Brifingi",
         week_start=week_start,
         t_ref=payload["t"],
         ranking=payload["ranking"],
@@ -114,6 +116,8 @@ def render_report(
         emerging=emerging,
         backtest=backtest,
         narration=narration,
+        narration_ai=narration is not None,  # _narration yalnız LLM'de dolu döner
+        narration_source=cfg.narration.model,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")

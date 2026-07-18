@@ -1,0 +1,77 @@
+{% extends "reports/base.html.j2" %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · Referans: {{ ctx.t }} ·
+Sıralama: {{ "KSI (şiddet-ağırlıklı)" if ctx.ranking == "ksi" else "P(kaza)" }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu üst düzey brifing, bölgenin güvenlik durumunu tek sayfada özetler: öncelikli
+segmentler, yeni (emerging) risk adayları, model doğrulama skoru ve aktif hava uyarıları. Üç
+ürün modu (Şehir Güvenliği, Filo Operasyonları, Sigorta) aynı gerçek risk modelini kullanır.</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">{{ ctx['items']|length }}</div><div class="k">Öncelikli segment</div></div>
+  <div class="stat"><div class="v">{{ ctx.emerging|length }}</div><div class="k">Emerging risk adayı</div></div>
+  <div class="stat"><div class="v">{{ ctx.weather_alerts|length }}</div><div class="k">Aktif hava uyarısı</div></div>
+  {% if ctx.backtest %}<div class="stat"><div class="v">%{{ ctx.backtest.aggregate.model.crash_capture_pct_pooled | round(1) }}</div><div class="k">Model kaza yakalama</div></div>{% endif %}
+</div>
+
+<h2>1. En öncelikli segmentler</h2>
+<table>
+  <tr><th>#</th><th>Segment</th><th class="num">KSI</th><th class="num">Risk</th>
+      <th class="num">Son 365g kaza</th><th>Baskın faktör</th></tr>
+  {% for it in ctx['items'][:10] %}
+  <tr><td>{{ loop.index }}</td>
+      <td>{{ it.segment_id }}{% if it.emerging %} <span class="badge emerging">yeni</span>{% endif %}</td>
+      <td class="num">{{ it.ksi_score if it.ksi_score is defined else "—" }}</td>
+      <td class="num">{{ it.risk_score }}</td>
+      <td class="num">{{ it.hist_crash_365d if it.hist_crash_365d is defined else "—" }}</td>
+      <td>{{ it.factors[0].text if it.factors else "—" }}</td></tr>
+  {% endfor %}
+</table>
+{% if ctx['items']|length > 10 %}<p class="muted">En riskli 10 segment gösterildi (toplam {{ ctx['items']|length }}).</p>{% endif %}
+
+<h2>2. Yeni (emerging) risk adayları</h2>
+{% if ctx.emerging %}
+<p class="lead">Son 365 günde <strong>hiç kazası olmayan</strong> ama model skoru yüksek
+{{ ctx.emerging|length }} segment — klasik hotspot analizi bunları göremez (kaza geçmişi yok):</p>
+<ul>
+  {% for it in ctx.emerging[:8] %}
+  <li><strong>{{ it.segment_id }}</strong> — risk {{ it.risk_score }};
+  {{ it.factors[0].text if it.factors else "" }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>Bu referans anda Top-N içinde emerging-risk adayı yok.</p>
+{% endif %}
+
+<h2>3. Aktif hava uyarıları</h2>
+{% if ctx.weather_alerts %}
+<ul>
+  {% for a in ctx.weather_alerts %}<li><span class="badge rule">kural</span> {{ a.text }}</li>{% endfor %}
+</ul>
+{% else %}
+<p class="muted">Aktif eşik-üstü hava uyarısı yok.</p>
+{% endif %}
+
+{% if ctx.backtest %}
+<h2>4. Model doğrulama (backtest özeti)</h2>
+<table>
+  <tr><th>Metrik</th><th class="num">Model</th><th class="num">Klasik hotspot</th></tr>
+  <tr><td>Kaza yakalama %</td>
+      <td class="num">{{ ctx.backtest.aggregate.model.crash_capture_pct_pooled | round(2) }}</td>
+      <td class="num">{{ ctx.backtest.aggregate.hotspot.crash_capture_pct_pooled | round(2) }}</td></tr>
+  <tr><td>KSI yakalama %</td>
+      <td class="num">{{ ctx.backtest.aggregate.model.ksi_capture_pct_pooled | round(2) }}</td>
+      <td class="num">{{ ctx.backtest.aggregate.hotspot.ksi_capture_pct_pooled | round(2) }}</td></tr>
+</table>
+<p class="muted">Detaylı skorbord için ayrı "Backtest Doğrulama Raporu" üretilebilir.</p>
+{% endif %}
+{% endblock %}
+
+{% block honesty_extra %}
+Öncelik önlemleri kural tabanlıdır (<span class="badge rule">kural</span> — model çıktısı değil).
+Hava uyarıları eşik kuralıdır, tahmin modeli değildir. Backtest özeti gerçek gerçekleşmelere
+karşıdır; model klasik hotspot'u geçmediğinde bu açıkça gösterilir.
+{% endblock %}

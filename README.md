@@ -67,6 +67,32 @@ Mevcut eğitilmiş modeller (retrain YOK) üç personaya dönük dört yeni yüz
   mini-grafiği), haftalık brifingde `@media print` + "PDF olarak kaydet" (weasyprint
   eklenmez). **CHP canlı feed** temporal tutarsızlık nedeniyle bilinçli kapsam dışı.
 
+## v5–v6 — Doğal dil (narration) + istek-üzerine rapor motoru
+
+Yerel LLM (**ollama / `qwen2.5:7b-instruct`**, varsayılan `http://localhost:11434`) gerçek
+model sayılarını akıcı Türkçe düzyazıya çevirir — **hiçbir yeni sayı üretmeden**.
+
+- **Doğal dil katmanı** (`product/narrate.py`): üç savunma hattı ile dürüstlük programatik
+  olarak zorlanır — (1) kısıtlı prompt (yalnız verilen sayılar, hesap yasak), (2) **sayısal
+  doğrulama filtresi** `_validate_numbers` (çıktıdaki her sayı girdiden yuvarlama-toleranslı
+  türetilebilmeli; aksi halde REDDEDİLİR), (3) doğrulama başarısızsa **yeniden üretim**
+  (stokastik başıboş sayı için), sonrasında **graceful fallback** (deterministik metin).
+  Bölümlü mod (`detail=True`): *Durum değerlendirmesi → Öne çıkan bulgular → Önerilen aksiyon*.
+  `POST /narrate {kind, facts}` → `{text, source, fallback}`. Varsayılan **KAPALI**
+  (`ROADRISK_LLM_ENABLED=1` ile açılır) → commit'li artifact'lar deterministik kalır.
+- **İstek-üzerine rapor motoru** (`product/reports.py` + `templates/reports/*.j2`): her panel
+  için zengin **standalone HTML rapor** (Yazdır→PDF, weasyprint yok). Türler: `route`, `batch`,
+  `pricing`, `claim`, `simulate`, `segment`, `backtest`, `executive` (çok-modlu yönetici
+  brifingi), `compare` (segment karşılaştırma). `POST /report/render {kind, params}` sonucu
+  **sunucuda YENİDEN HESAPLAR** (istemci sayısına güvenilmez — dürüstlük), bölümlü doğal dil
+  özetini ekler ve `reports/<bölge>/generated/` **arşivine** yazar. `GET /report/list` +
+  `GET /report/open/{name}` (path-traversal korumalı). UI'da her sonuç kartında "📄 Rapor
+  oluştur", öncelik panelinde "📄 Yönetici brifingi" + "🗂 Rapor arşivi", segment kartında
+  "⊕ Karşılaştırmaya ekle" düğmeleri.
+- **NARRATION etiketi (yeni):** AI ile yazılmış düzyazı, yalnız gerçek sayıları yeniden ifade
+  eder; rozet + dürüstlük eki her raporda görünür. LLM kapalıyken bölümlü deterministik özete
+  düşülür (rapor yine tam çıkar).
+
 ## Mimari
 
 ```mermaid
@@ -105,6 +131,9 @@ flowchart LR
 - **GÖRELİ (etiketli):** What-if simülasyonu (`/simulate`) ve KSI skoru karşı-olgu/
   yüzdelik farkı verir — **mutlak** önlenen kaza/can sayısı DEĞİLDİR (kalibre aktüeryal
   veri olmadan uydurulmaz); toplu rota sıralaması sezgiseldir (`nn_2opt`, optimal değil).
+- **NARRATION (etiketli):** Doğal dil özetleri (`/narrate`, raporlar) yalnız gerçek model
+  sayılarını yeniden ifade eden AI düzyazısıdır; **yeni sayı üretmez** (çıktı sayısal
+  doğrulama filtresinden geçer, geçmezse deterministik metne düşülür).
 
 ## Metrikler (gerçek eğitimden — v3.1, genişletilmiş SF ağı: 37.309 segment)
 

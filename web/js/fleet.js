@@ -5,7 +5,7 @@
 "use strict";
 
 (function fleet() {
-  const { API, state, bus, map, el, riskColor, isoNow, toast, jpost } = window.RR;
+  const { API, state, bus, map, el, riskColor, isoNow, toast, jpost, reportButton } = window.RR;
 
   const panel = document.getElementById("fleetPanel");
 
@@ -87,16 +87,19 @@
   document.getElementById("routeGo").addEventListener("click", computeRoute);
 
   /* --- rota hesabı (persona ile: en hızlı vs önerilen) --- */
+  let lastRouteReq = null;  // son rota isteği (rapor butonu için)
   async function computeRoute() {
     if (!(state.origin && state.dest)) return;
+    const routeReq = {
+      origin: { lat: state.origin[0], lng: state.origin[1] },
+      dest: { lat: state.dest[0], lng: state.dest[1] },
+      t: isoNow(), persona: state.persona,
+    };
     let res;
     try {
-      res = await jpost(`${API}/route`, {
-        origin: { lat: state.origin[0], lng: state.origin[1] },
-        dest: { lat: state.dest[0], lng: state.dest[1] },
-        t: isoNow(), persona: state.persona,
-      });
+      res = await jpost(`${API}/route`, routeReq);
     } catch (e) { toast("Rota bulunamadı."); return; }
+    lastRouteReq = routeReq;
     clearRoutes(false);
     state.routeActive = true;
     if (state.segLayer) state.segLayer.setStyle({ opacity: 0.1 });
@@ -127,6 +130,14 @@
     }
     document.getElementById("tradeoff").classList.add("show");
     renderRouteSegs(res.top_risky || []);
+
+    // Rota güvenlik-maliyet raporu (idempotent — tradeoff içine tek buton).
+    const tr = document.getElementById("tradeoff");
+    if (!document.getElementById("routeReportBtn")) {
+      const b = reportButton("route", () => lastRouteReq);
+      b.id = "routeReportBtn";
+      tr.appendChild(b);
+    }
   }
 
   function renderCosts(fast, rec) {
@@ -369,22 +380,25 @@
     renderBatch();
   });
 
+  let lastBatchReq = null;  // son toplu plan isteği (rapor butonu için)
   document.getElementById("batchGo").addEventListener("click", async () => {
     if (!(batchDepot && batchStops.length)) return;
     const btn = document.getElementById("batchGo");
     btn.disabled = true; btn.textContent = "Planlanıyor…";
+    const batchReq = {
+      depot: { lat: batchDepot[0], lng: batchDepot[1] },
+      stops: batchStops.map(s => ({ lat: s[0], lng: s[1] })),
+      t: isoNow(), persona: state.persona,
+    };
     let res;
     try {
-      res = await jpost(`${API}/route/batch`, {
-        depot: { lat: batchDepot[0], lng: batchDepot[1] },
-        stops: batchStops.map(s => ({ lat: s[0], lng: s[1] })),
-        t: isoNow(), persona: state.persona,
-      });
+      res = await jpost(`${API}/route/batch`, batchReq);
     } catch (e) {
       toast("Toplu plan başarısız — ulaşılamaz durak olabilir.");
       btn.disabled = false; btn.textContent = "Planla"; return;
     }
     btn.disabled = false; btn.textContent = "Planla";
+    lastBatchReq = batchReq;
     renderBatchResult(res);
   });
 
@@ -441,6 +455,12 @@
       row.append(chip, meta);
       rows.appendChild(row);
     });
+    // Toplu teslimat plan raporu (idempotent — batchResult içine tek buton).
+    if (!document.getElementById("batchReportBtn") && lastBatchReq) {
+      const b = reportButton("batch", () => lastBatchReq);
+      b.id = "batchReportBtn";
+      document.getElementById("batchResult").appendChild(b);
+    }
     document.getElementById("batchResult").hidden = false;
   }
 

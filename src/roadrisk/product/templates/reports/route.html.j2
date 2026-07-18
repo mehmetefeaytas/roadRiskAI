@@ -1,0 +1,64 @@
+{% extends "reports/base.html.j2" %}
+{% set s = ctx.summary %}
+{% set cc = s.cost_comparison %}
+{% set ref = ctx.recommended or ctx.safest %}
+{% block subtitle %} · Mod: {{ ctx.mode }}{% if cc %} · Persona: {{ cc.persona }}{% endif %}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor, seçilen başlangıç–varış çifti için en hızlı rota ile risk-farkında
+önerilen rotayı karşılaştırır. Süreler ve mesafeler graf üzerinden, risk skorları saatlik
+CatBoost modelinden gelir (<span class="lbl lbl-gercek">GERÇEK</span>).</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">{{ s.fastest_min }} dk</div><div class="k">En hızlı rota süresi</div></div>
+  <div class="stat"><div class="v">{{ s.safest_min }} dk</div><div class="k">Önerilen/güvenli rota süresi</div></div>
+  <div class="stat"><div class="v">+{{ s.extra_min }} dk</div><div class="k">Ek süre</div></div>
+  <div class="stat"><div class="v">%{{ s.risk_reduction_pct }}</div><div class="k">Risk azalması</div></div>
+  {% if cc %}<div class="stat"><div class="v">${{ cc.extra_cost_usd }}</div><div class="k">Önerilen rotanın ek maliyeti</div></div>{% endif %}
+</div>
+
+<h2>1. Rota karşılaştırması</h2>
+<table>
+  <tr><th>Rota</th><th class="num">Mesafe (km)</th><th class="num">Süre (dk)</th>
+      <th class="num">Ort. risk</th><th class="num">Risk maruziyeti</th><th class="num">Ort. suç</th></tr>
+  {% for name, leg in [("En hızlı", ctx.fastest), ("En güvenli", ctx.safest)] + ([("Önerilen", ctx.recommended)] if ctx.recommended else []) %}
+  <tr><td>{{ name }}</td>
+      <td class="num">{{ (leg.distance_m / 1000) | round(1) }}</td>
+      <td class="num">{{ leg.time_min | round(1) }}</td>
+      <td class="num">{{ leg.mean_risk | round(1) }}</td>
+      <td class="num">{{ leg.risk_exposure | round(0) }}</td>
+      <td class="num">{{ leg.mean_crime_risk | round(1) }}</td></tr>
+  {% endfor %}
+</table>
+
+{% if cc %}
+<h2>2. Maliyet dengesi (persona: {{ cc.persona }})</h2>
+<p class="lead">USD maliyet = zaman + yakıt + λ·kaza·km + μ·suç·km (persona ağırlıkları config'te —
+<span class="lbl lbl-varsayim">VARSAYIM</span>). Önerilen rota, ek {{ cc.extra_min }} dakika ve
+${{ cc.extra_cost_usd }} karşılığında kaza riskini %{{ cc.crash_reduction_pct }}, suç maruziyetini
+%{{ cc.crime_reduction_pct }} azaltır.</p>
+<table>
+  <tr><th>Kalem</th><th class="num">En hızlı ($)</th><th class="num">Önerilen ($)</th></tr>
+  <tr><td>Toplam maliyet</td><td class="num">{{ cc.fastest_total_usd }}</td><td class="num">{{ cc.recommended_total_usd }}</td></tr>
+</table>
+{% endif %}
+
+{% if ctx.top_risky %}
+<h2>{{ "3" if cc else "2" }}. Önerilen rotadaki en riskli segmentler</h2>
+<table>
+  <tr><th>#</th><th>Segment</th><th class="num">Risk skoru</th></tr>
+  {% for seg in ctx.top_risky %}
+  <tr><td>{{ loop.index }}</td><td>{{ seg.segment_id }}</td><td class="num">{{ seg.risk_score }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Bu segmentler önerilen rotanın en yüksek riskli parçalarıdır; sürücü uyarısı veya
+ek dikkat için işaretlenebilir.</p>
+{% endif %}
+{% endblock %}
+
+{% block honesty_extra %}
+Rota süreleri graf tabanlıdır (gerçek trafik akışı içermez). Suç katmanı tahmin değil, SFPD
+kayıtlarının tarihsel yoğunluk indeksidir.
+{% endblock %}

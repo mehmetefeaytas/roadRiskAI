@@ -389,3 +389,29 @@ class NarrateResponse(BaseModel):
         "NARRATION: doğal dil özeti yalnız gerçek model çıktılarını yeniden ifade "
         "eder; yeni sayı üretmez, sayısal doğrulama filtresinden geçer."
     )
+
+
+class ReportRenderRequest(BaseModel):
+    """İstek-üzerine rapor üretimi: kind + ilgili panelin gerçek girdi parametreleri.
+
+    `params`, ilgili compute endpoint'inin gövdesidir (ör. route → RouteRequest
+    alanları); sunucu bu girdilerle SONUCU YENİDEN HESAPLAR (istemci sayısına
+    güvenilmez — dürüstlük). segment/compare/executive için ek anahtarlar:
+    `segment_id`, `segment_ids`, `t`, `hour`, `n`.
+    """
+
+    kind: str = Field(
+        description=(
+            "route|batch|pricing|claim|simulate|segment|backtest|executive|compare"
+        )
+    )
+    params: dict = Field(default_factory=dict)
+
+
+class ReportListItem(BaseModel):
+    """Arşivlenmiş bir raporun listeleme kaydı."""
+
+    name: str        # dosya adı (report/open için)
+    kind: str
+    created: str     # ISO zaman damgası (dosya değişiklik zamanı)
+    title: str       # insan-okunur rapor başlığı

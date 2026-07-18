@@ -1,0 +1,44 @@
+{% extends "reports/base.html.j2" %}
+{% set s = ctx.summary %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · Yöntem: {{ ctx.method }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor bir karşı-olgu (what-if) müdahale simülasyonudur: seçili {{ s.n_segments }}
+segmente bir yol tasarımı değişikliği uygulandığında modelin risk tahmini nasıl değişiyor?
+Sonuçlar GÖRELİDİR (<span class="lbl lbl-goreli">GÖRELİ</span>) — "önlenen kaza/can" gibi mutlak
+sayı üretilmez.</p>
+<p class="lead">Uygulanan değişiklik(ler):
+{% for k, v in ctx.overrides.items() %}<strong>{{ k }} = {{ v }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">{{ s.mean_risk_before }}</div><div class="k">Ort. risk (önce)</div></div>
+  <div class="stat"><div class="v">{{ s.mean_risk_after }}</div><div class="k">Ort. risk (sonra)</div></div>
+  <div class="stat"><div class="v {{ 'down' if s.mean_risk_delta < 0 else 'up' }}">{{ s.mean_risk_delta }}</div><div class="k">Ort. risk değişimi</div></div>
+  <div class="stat"><div class="v {{ 'down' if s.risk_exposure_delta < 0 else 'up' }}">{{ s.risk_exposure_delta }}</div><div class="k">Risk maruziyeti değişimi</div></div>
+  {% if s.mean_ksi_delta is not none %}<div class="stat"><div class="v {{ 'down' if s.mean_ksi_delta < 0 else 'up' }}">{{ s.mean_ksi_delta }}</div><div class="k">Ort. KSI değişimi</div></div>{% endif %}
+</div>
+
+<h2>1. Segment bazında önce → sonra</h2>
+<table>
+  <tr><th>Segment</th><th class="num">Risk (önce)</th><th class="num">Risk (sonra)</th>
+      <th class="num">Δ Risk</th>{% if s.mean_ksi_delta is not none %}<th class="num">Δ KSI</th>{% endif %}</tr>
+  {% for seg in ctx.segments[:50] %}
+  <tr><td>{{ seg.segment_id }}</td>
+      <td class="num">{{ seg.before.risk_score }}</td>
+      <td class="num">{{ seg.after.risk_score }}</td>
+      <td class="num {{ 'down' if seg.risk_delta < 0 else ('up' if seg.risk_delta > 0 else '') }}">{{ seg.risk_delta }}</td>
+      {% if s.mean_ksi_delta is not none %}<td class="num">{{ seg.ksi_delta if seg.ksi_delta is not none else "—" }}</td>{% endif %}</tr>
+  {% endfor %}
+</table>
+{% if ctx.segments|length > 50 %}<p class="muted">İlk 50 segment gösterildi (toplam {{ ctx.segments|length }}).</p>{% endif %}
+<p class="muted">{{ ctx.note }}</p>
+{% endblock %}
+
+{% block honesty_extra %}
+Simülasyon karşı-olgu yeniden skorlamadır: yalnız verilen yol tasarımı özellikleri değişir;
+kaza geçmişi ve komşu propagasyonu SABİT kalır. Risk = kalibre P(kaza) 0-100, KSI = göreli
+yüzdelik (<span class="lbl lbl-goreli">GÖRELİ</span>); mutlak olay/can birimine çevrilmez.
+{% endblock %}

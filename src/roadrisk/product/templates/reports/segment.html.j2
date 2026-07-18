@@ -1,0 +1,74 @@
+{% extends "reports/base.html.j2" %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · Segment: {{ ctx.segment_id }} · Zaman: {{ ctx.t }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor tek bir yol segmentinin risk profilini derinlemesine sunar: skor + belirsizlik,
+en etkili faktörler (SHAP), yol/hava/geçmiş bağlamı, aylık trend ve kural tabanlı önlem önerileri.</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">{{ ctx.risk_score }}</div><div class="k">Risk skoru (0-100)</div></div>
+  {% if ctx.interval %}<div class="stat"><div class="v">{{ ctx.interval[0] }}–{{ ctx.interval[1] }}</div><div class="k">Belirsizlik bandı</div></div>{% endif %}
+  {% if ctx.crime_risk is not none %}<div class="stat"><div class="v">{{ ctx.crime_risk | round(1) }}</div><div class="k">Suç risk indeksi</div></div>{% endif %}
+</div>
+
+{% if ctx.summary %}<p class="lead">{{ ctx.summary }}</p>{% endif %}
+
+{% if ctx.factors %}
+<h2>1. En etkili faktörler (SHAP)</h2>
+<table>
+  <tr><th>#</th><th>Faktör</th></tr>
+  {% for f in ctx.factors %}
+  <tr><td>{{ loop.index }}</td><td>{{ f.text }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Faktörler modelin bu tahminini en çok etkileyen değişkenlerdir
+(<span class="lbl lbl-gercek">GERÇEK</span> — SHAP katkıları).</p>
+{% endif %}
+
+{% if ctx.detail %}
+<h2>2. Yol · hava · geçmiş bağlamı</h2>
+<table>
+  <tr><th>Yol</th><th>Değer</th></tr>
+  <tr><td>Yol tipi</td><td>{{ ctx.detail.road.highway or "—" }}</td></tr>
+  <tr><td>Uzunluk (m)</td><td>{{ ctx.detail.road.length_m or "—" }}</td></tr>
+  <tr><td>Şerit</td><td>{{ ctx.detail.road.lanes or "—" }}</td></tr>
+  <tr><td>Hız limiti (km/s)</td><td>{{ ctx.detail.road.maxspeed_kph or "—" }}</td></tr>
+  <tr><td>Kavşak derecesi</td><td>{{ ctx.detail.road.junction_degree or "—" }}</td></tr>
+</table>
+<table>
+  <tr><th>Geçmiş kaza</th><th>Değer</th></tr>
+  <tr><td>Tüm zaman</td><td>{{ ctx.detail.history.hist_crash_count or 0 }}</td></tr>
+  <tr><td>Son 30 gün</td><td>{{ ctx.detail.history.hist_crash_30d or 0 }}</td></tr>
+  <tr><td>Komşu (30 gün)</td><td>{{ ctx.detail.history.neigh_crash_30d or 0 }}</td></tr>
+</table>
+{% endif %}
+
+{% if ctx.monthly and ctx.monthly.points %}
+<h2>3. Aylık risk trendi</h2>
+<table>
+  <tr><th>Ay</th><th class="num">Risk skoru</th></tr>
+  {% for p in ctx.monthly.points %}
+  <tr><td>{{ p.month }}</td><td class="num">{{ p.risk_score }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">"Bu koridor kötüleşiyor mu?" — her ay 15'i, {{ ctx.monthly.hour if ctx.monthly.hour is defined else 18 }}:00 temsili saatte skorlanır.</p>
+{% endif %}
+
+{% if ctx.interventions %}
+<h2>4. Önerilen önlemler</h2>
+<ul>
+  {% for iv in ctx.interventions %}
+  <li><span class="badge rule">kural</span> <strong>{{ iv.title }}</strong>{% if iv.rationale %} — {{ iv.rationale }}{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}
+
+{% block honesty_extra %}
+<span class="badge rule">kural</span> etiketli önlemler MODEL ÇIKTISI DEĞİLDİR — SHAP faktör
+ailesinden sabit kural tablosuyla türetilmiş karar desteğidir ve mühendislik etüdünün yerine
+geçmez.
+{% endblock %}

@@ -1,56 +1,9 @@
-<!DOCTYPE html>
-<html lang="tr">
-<head>
-<meta charset="utf-8">
-<title>RoadRisk AI — Haftalık Güvenlik Brifingi ({{ week_start }})</title>
-<style>
-  body { font-family: "Avenir Next", "Segoe UI", sans-serif; color: #1F2430;
-         max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; line-height: 1.55; }
-  h1 { font-size: 1.6rem; border-bottom: 3px solid #4F46E5; padding-bottom: .4rem; }
-  h2 { font-size: 1.15rem; margin-top: 2rem; color: #312E81; }
-  table { border-collapse: collapse; width: 100%; font-size: .86rem; }
-  th, td { border: 1px solid #D8DCE6; padding: .4rem .6rem; text-align: left; }
-  th { background: #EEF1F9; }
-  .badge { display: inline-block; padding: .05rem .45rem; border-radius: 999px;
-           font-size: .72rem; font-weight: 600; }
-  .emerging { background: #FEF3C7; color: #92400E; }
-  .rule { background: #E0E7FF; color: #3730A3; }
-  .honesty { background: #F8FAFC; border-left: 4px solid #4F46E5; padding: .8rem 1rem;
-             font-size: .85rem; margin-top: 2rem; }
-  .narration { background: #F0F9FF; border: 1px solid #BAE6FD; border-radius: 10px;
-               padding: 1rem 1.2rem; margin: 1.2rem 0; }
-  .narration p { margin: .3rem 0 0; font-size: .95rem; }
-  .ai-badge { display: inline-block; background: #0369A1; color: #fff; font-size: .68rem;
-              font-weight: 700; letter-spacing: .03em; padding: .12rem .5rem;
-              border-radius: 999px; }
-  .muted { color: #6B7280; font-size: .8rem; }
-  .printbtn { position: fixed; top: 1rem; right: 1rem; background: #4F46E5; color: #fff;
-              border: none; border-radius: 8px; padding: .5rem .9rem; font-size: .85rem;
-              font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
-  /* Yazdır → PDF: düğmeyi gizle, kâğıda göre sayfalandır (weasyprint gerekmez). */
-  @media print {
-    .printbtn { display: none; }
-    body { margin: 0; max-width: none; font-size: 11pt; }
-    h2 { page-break-after: avoid; }
-    table, tr, .honesty { page-break-inside: avoid; }
-  }
-</style>
-</head>
-<body>
-<button class="printbtn" onclick="window.print()">🖨 PDF olarak kaydet</button>
-<h1>RoadRisk AI — Haftalık Güvenlik Brifingi</h1>
-<p class="muted">Bölge: {{ region }} · Hafta başlangıcı: {{ week_start }} ·
-Referans zaman: {{ t_ref }} · Sıralama: {{ "KSI (şiddet-ağırlıklı)" if ranking == "ksi" else "P(kaza)" }}</p>
+{% extends "reports/base.html.j2" %}
+{% block title %}Haftalık Güvenlik Brifingi{% endblock %}
+{% block subtitle %} · Hafta başlangıcı: {{ week_start }} · Referans zaman: {{ t_ref }} ·
+Sıralama: {{ "KSI (şiddet-ağırlıklı)" if ranking == "ksi" else "P(kaza)" }}{% endblock %}
 
-{% if narration %}
-<div class="narration">
-  <span class="ai-badge">🤖 DOĞAL DİL ÖZETİ</span>
-  <p>{{ narration }}</p>
-  <p class="muted">qwen2.5 ile üretildi — yalnız gerçek model çıktılarından; her sayı
-  sayısal doğrulama filtresinden geçti. LLM kapalıysa bu kutu görünmez, rapor değişmez.</p>
-</div>
-{% endif %}
-
+{% block body %}
 <h2>1. Öncelikli {{ items|length }} segment</h2>
 <table>
   <tr><th>#</th><th>Segment</th><th>KSI skoru</th><th>Risk (± bant)</th>
@@ -101,15 +54,11 @@ kazanan uydurulmaz.</p>
 {% else %}
 <p class="muted">Backtest raporu henüz üretilmedi (`make backtest`).</p>
 {% endif %}
+{% endblock %}
 
-<div class="honesty">
-<strong>Dürüstlük eki.</strong> Risk skorları gerçek CCRS kaza + Open-Meteo +
-OSM verisiyle eğitilmiş modellerden gelir; KSI skoru göreli yüzdeliktir.
-Belirsizlik bantları eğitime girmemiş dönem üzerinde ~%90 ampirik kapsamla
-doğrulanmıştır. <span class="badge rule">kural</span> etiketli önlemler MODEL
-ÇIKTISI DEĞİLDİR — SHAP faktör ailesinden sabit kural tablosuyla türetilmiş
-karar desteğidir ve mühendislik etüdünün yerine geçmez. Suç katmanı tahmin
-değil, SFPD kayıtlarının tarihsel yoğunluk indeksidir.
-</div>
-</body>
-</html>
+{% block honesty_extra %}
+KSI skoru göreli yüzdeliktir. <span class="badge rule">kural</span> etiketli önlemler MODEL
+ÇIKTISI DEĞİLDİR — SHAP faktör ailesinden sabit kural tablosuyla türetilmiş karar desteğidir ve
+mühendislik etüdünün yerine geçmez. Suç katmanı tahmin değil, SFPD kayıtlarının tarihsel yoğunluk
+indeksidir.
+{% endblock %}

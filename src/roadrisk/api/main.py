@@ -1058,3 +1058,141 @@ def simulate(
     return schemas.SimulateResponse(
         segments=segs, summary=summary, mode=mode, overrides=changes
     )
+
+
+# ---------------------------------------------------------------------------
+# İstek-üzerine rapor motoru (her panel için zengin standalone HTML rapor).
+#
+# DÜRÜSTLÜK: rapor gövdesi istemci sayılarına GÜVENMEZ — ilgili compute
+# endpoint'ini/servisini YENİDEN çağırıp sonucu sunucuda hesaplar, ardından
+# `product.reports.render` ile HTML üretir. Üretilen her rapor bölgenin
+# `reports/<slug>/generated/` arşivine yazılır (arşiv paneli).
+# ---------------------------------------------------------------------------
+
+def _parse_report_dt(value: object) -> datetime:
+    """Rapor params'ındaki ISO zaman metnini datetime'a çevirir."""
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _build_report_ctx(kind: str, params: dict, region: str | None) -> dict:
+    """kind'e uygun rapor context'ini SUNUCUDA YENİDEN HESAPLAYARAK kurar."""
+    scratch = Response()  # bazı handler'lar Cache-Control için Response ister
+    if kind == "route":
+        return route(schemas.RouteRequest(**params), region).model_dump()
+    if kind == "batch":
+        return route_batch(schemas.BatchPlanRequest(**params), scratch, region).model_dump()
+    if kind == "pricing":
+        return pricing_exposure(
+            schemas.PricingExposureRequest(**params), scratch, region
+        ).model_dump()
+    if kind == "claim":
+        return pricing_claim(
+            schemas.PricingClaimRequest(**params), scratch, region
+        ).model_dump()
+    if kind == "simulate":
+        return simulate(schemas.SimulateRequest(**params), scratch, region).model_dump()
+    if kind == "backtest":
+        return backtest_summary(region)
+    if kind == "segment":
+        sid = params["segment_id"]
+        ts = _parse_report_dt(params["t"])
+        ctx = risk(scratch, sid, ts, True, region)
+        ctx["monthly"] = monthly(sid, int(params.get("hour", 18)), region)
+        return ctx
+    if kind == "compare":
+        ids = params["segment_ids"]
+        if not ids or len(ids) < 2:
+            raise HTTPException(422, "Karşılaştırma için en az 2 segment_id gerekli.")
+        ts = _parse_report_dt(params["t"])
+        segs = [risk(scratch, sid, ts, False, region) for sid in ids]
+        return {"segments": segs, "t": segs[0]["t"], "mode": segs[0]["mode"]}
+    if kind == "executive":
+        ts = _parse_report_dt(params["t"])
+        payload = priority_endpoint(ts, int(params.get("n", 20)), region)
+        items = payload.get("items", [])
+        try:
+            bt = backtest_summary(region)
+        except HTTPException:
+            bt = None
+        try:
+            wx = weather_alerts(scratch, ts, region).get("alerts", [])
+        except HTTPException:
+            wx = []
+        return {
+            "items": items,
+            "emerging": [it for it in items if it.get("emerging")],
+            "ranking": payload.get("ranking"),
+            "t": payload.get("t"),
+            "mode": payload.get("mode", "replay"),
+            "backtest": bt,
+            "weather_alerts": wx,
+        }
+    raise HTTPException(422, f"Bilinmeyen rapor türü: {kind}")
+
+
+@app.post("/report/render")
+def report_render(
+    req: schemas.ReportRenderRequest, region: str | None = Query(None)
+):  # noqa: ANN201 - HTMLResponse
+    """Bir panelin gerçek çıktısından zengin HTML rapor üretir + arşive yazar.
+
+    Sonuç sunucuda yeniden hesaplanır (dürüstlük); LLM açıksa bölümlü doğal dil
+    özeti eklenir, kapalıysa deterministik bölümlü metne düşülür.
+    """
+    from fastapi.responses import HTMLResponse
+
+    from roadrisk.product import reports as reports_mod
+
+    r = _r(region)
+    if req.kind not in reports_mod.REPORT_TITLES:
+        raise HTTPException(422, f"Bilinmeyen rapor türü: {req.kind}")
+    try:
+        ctx = _build_report_ctx(req.kind, req.params, region)
+    except (KeyError, TypeError, ValueError) as err:
+        raise HTTPException(422, f"Geçersiz rapor parametreleri: {err}") from err
+
+    now = datetime.now()
+    out_dir = _region_reports_dir(r) / "generated"
+    out_path = out_dir / f"report_{req.kind}_{now.strftime('%Y%m%d-%H%M%S')}.html"
+    html = reports_mod.render(
+        req.kind, ctx, r.cfg,
+        generated_at=now.strftime("%Y-%m-%d %H:%M"), out_path=out_path,
+    )
+    return HTMLResponse(content=html)
+
+
+@app.get("/report/list")
+def report_list(region: str | None = Query(None)) -> list[schemas.ReportListItem]:
+    """Bölgenin üretilmiş rapor arşivini listeler (en yeni önce)."""
+    from roadrisk.product import reports as reports_mod
+
+    r = _r(region)
+    d = _region_reports_dir(r) / "generated"
+    if not d.exists():
+        return []
+    out: list[schemas.ReportListItem] = []
+    for f in sorted(d.glob("report_*.html"), key=lambda p: p.stat().st_mtime, reverse=True):
+        parts = f.stem.split("_")
+        kind = parts[1] if len(parts) > 2 else "?"
+        out.append(schemas.ReportListItem(
+            name=f.name,
+            kind=kind,
+            created=datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
+            title=reports_mod.REPORT_TITLES.get(kind, kind),
+        ))
+    return out
+
+
+@app.get("/report/open/{name}")
+def report_open(name: str, region: str | None = Query(None)):  # noqa: ANN201 - FileResponse
+    """Arşivdeki kayıtlı bir raporu sunar (path-traversal korumalı)."""
+    from fastapi.responses import FileResponse
+
+    r = _r(region)
+    if "/" in name or "\\" in name or ".." in name or not name.endswith(".html"):
+        raise HTTPException(400, "Geçersiz dosya adı.")
+    d = _region_reports_dir(r) / "generated"
+    path = d / name
+    if not path.exists() or path.parent.resolve() != d.resolve():
+        raise HTTPException(404, "Rapor bulunamadı.")
+    return FileResponse(path, media_type="text/html")

@@ -1,0 +1,53 @@
+{% extends "reports/base.html.j2" %}
+{% set m = ctx.method %}
+{% set agg = ctx.aggregate %}
+{% set mdl = agg.model %}
+{% set hot = agg.hotspot %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · {{ agg.months_evaluated }} ay · Top-{{ m.top_n }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor, modelin gelecekteki kazaları yakalama gücünü klasik hotspot analiziyle
+dürüstçe karşılaştırır (rolling-origin backtest, {{ agg.months_evaluated }} ay, {{ m.n_total_segments }}
+segment). Klasik hotspot son {{ m.hotspot_lookback_days }} günün ham kaza sayımına göre sıralar;
+model saatlik zaman + hava + yol koşullarını da kullanır. <strong>Kazanan uydurulmaz.</strong></p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">%{{ mdl.crash_capture_pct_pooled | round(1) }}</div><div class="k">Model — kaza yakalama</div></div>
+  <div class="stat"><div class="v">%{{ hot.crash_capture_pct_pooled | round(1) }}</div><div class="k">Hotspot — kaza yakalama</div></div>
+  <div class="stat"><div class="v">%{{ mdl.ksi_capture_pct_pooled | round(1) }}</div><div class="k">Model — KSI yakalama</div></div>
+  <div class="stat"><div class="v">%{{ hot.ksi_capture_pct_pooled | round(1) }}</div><div class="k">Hotspot — KSI yakalama</div></div>
+</div>
+
+<h2>1. Skorbord (model vs klasik hotspot)</h2>
+<table>
+  <tr><th>Metrik</th><th class="num">Model</th><th class="num">Klasik hotspot</th></tr>
+  <tr><td>İsabet oranı (ort.)</td><td class="num">{{ mdl.hit_rate_mean | round(3) }}</td><td class="num">{{ hot.hit_rate_mean | round(3) }}</td></tr>
+  <tr><td>Kaza yakalama %</td><td class="num">{{ mdl.crash_capture_pct_pooled | round(2) }}</td><td class="num">{{ hot.crash_capture_pct_pooled | round(2) }}</td></tr>
+  <tr><td>KSI yakalama %</td><td class="num">{{ mdl.ksi_capture_pct_pooled | round(2) }}</td><td class="num">{{ hot.ksi_capture_pct_pooled | round(2) }}</td></tr>
+  <tr><td>Rastgeleye göre kaldıraç</td><td class="num">{{ mdl.lift_vs_random_pooled | round(1) }}</td><td class="num">{{ hot.lift_vs_random_pooled | round(1) }}</td></tr>
+</table>
+<p class="muted"><em>İsabet oranı</em> = Top-N listesindeki kaç segmentin o ay en az bir kaza aldığı;
+<em>kaza/KSI yakalama %</em> = ayın tüm kazalarının (KSI'de şiddet-ağırlıklı) ne kadarının listeye
+düştüğü; <em>kaldıraç</em> = rastgele segment seçimine göre kaç kat daha isabetli.
+Ortalama örtüşme (model↔hotspot): {{ agg.overlap_mean | round(1) }} / {{ m.top_n }}.</p>
+
+<h2>2. Aylık kaza yakalama (%)</h2>
+<table>
+  <tr><th>Ay</th><th class="num">Model</th><th class="num">Hotspot</th><th class="num">Örtüşme</th></tr>
+  {% for mo in ctx.months %}
+  <tr><td>{{ mo.month }}</td>
+      <td class="num">{{ mo.model.crash_capture_pct | round(1) }}</td>
+      <td class="num">{{ mo.hotspot.crash_capture_pct | round(1) }}</td>
+      <td class="num">{{ mo.overlap_topn if mo.overlap_topn is defined else "—" }}</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
+
+{% block honesty_extra %}
+Backtest gerçek gerçekleşmelere karşıdır (rolling-origin; her ay yalnız o aydan önceki veriyle
+eğitilir). Sonuçlar {{ ctx.method.months | length if ctx.method.months else agg.months_evaluated }}
+ay üzerinden havuzlanmıştır ve model kazanmadığında bu açıkça gösterilir.
+{% endblock %}

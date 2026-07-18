@@ -150,3 +150,42 @@ def test_narrate_success_uses_model_name(client, monkeypatch) -> None:
     d = r.json()
     assert d["fallback"] is False and d["source"].startswith("qwen")
     assert "NARRATION" in d["note"]
+
+
+# --- v6: istek-üzerine rapor motoru (render + arşiv + open) ---
+
+def test_report_render_backtest_html(client) -> None:
+    r = client.post("/report/render", json={"kind": "backtest", "params": {}})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "Backtest Doğrulama Raporu" in r.text
+    assert "Dürüstlük eki" in r.text
+
+
+def test_report_render_bilinmeyen_kind_422(client) -> None:
+    r = client.post("/report/render", json={"kind": "bogus", "params": {}})
+    assert r.status_code == 422
+
+
+def test_report_render_gecersiz_params_422(client) -> None:
+    # simulate zorunlu alanları eksik → 422 (compute katmanı reddeder).
+    r = client.post("/report/render", json={"kind": "simulate", "params": {}})
+    assert r.status_code == 422
+
+
+def test_report_list_and_open(client) -> None:
+    # Önce bir rapor üret, sonra arşivde görünmeli ve açılabilmeli.
+    client.post("/report/render", json={"kind": "backtest", "params": {}})
+    lst = client.get("/report/list")
+    assert lst.status_code == 200
+    items = lst.json()
+    assert items and any(it["kind"] == "backtest" for it in items)
+    name = items[0]["name"]
+    opened = client.get(f"/report/open/{name}")
+    assert opened.status_code == 200
+    assert opened.headers["content-type"].startswith("text/html")
+
+
+def test_report_open_traversal_reddi(client) -> None:
+    r = client.get("/report/open/..%2f..%2fbacktest.json")
+    assert r.status_code in (400, 404)

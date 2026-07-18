@@ -1,0 +1,38 @@
+{% extends "reports/base.html.j2" %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · {{ ctx.segments|length }} segment · Zaman: {{ ctx.t }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor seçilen {{ ctx.segments|length }} yol segmentini aynı zaman anında yan yana
+karşılaştırır: risk skoru, belirsizlik bandı, suç bağlamı ve en baskın faktör. Amaç, hangi
+koridorun önceliklendirilmesi gerektiğini görünür kılmaktır (<span class="lbl lbl-gercek">GERÇEK</span>).</p>
+{% endblock %}
+
+{% block body %}
+<h2>1. Karşılaştırma tablosu</h2>
+<table>
+  <tr><th>Segment</th><th class="num">Risk skoru</th><th class="num">Belirsizlik bandı</th>
+      <th class="num">Suç indeksi</th><th>Baskın faktör</th></tr>
+  {% for seg in ctx.segments %}
+  <tr><td>{{ seg.segment_id }}</td>
+      <td class="num">{{ seg.risk_score }}</td>
+      <td class="num">{% if seg.interval %}{{ seg.interval[0] }}–{{ seg.interval[1] }}{% else %}—{% endif %}</td>
+      <td class="num">{% if seg.crime_risk is not none %}{{ seg.crime_risk | round(1) }}{% else %}—{% endif %}</td>
+      <td>{{ seg.factors[0].text if seg.factors else "—" }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>2. Segment özetleri</h2>
+{% for seg in ctx.segments %}
+<h3>{{ seg.segment_id }} — risk {{ seg.risk_score }}</h3>
+{% if seg.summary %}<p>{{ seg.summary }}</p>{% endif %}
+{% if seg.factors %}
+<ul>{% for f in seg.factors[:3] %}<li>{{ f.text }}</li>{% endfor %}</ul>
+{% endif %}
+{% endfor %}
+{% endblock %}
+
+{% block honesty_extra %}
+Karşılaştırma aynı zaman anında (aynı hava/saat) yapılır; farklı zamanlarda risk değişebilir.
+Suç indeksi tahmin değil, tarihsel yoğunluktur.
+{% endblock %}

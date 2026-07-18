@@ -6,7 +6,8 @@
 "use strict";
 
 (function insurance() {
-  const { API, state, map, el, riskColor, isoNow, toast, jpost } = window.RR;
+  const { API, state, map, el, riskColor, isoNow, toast, jpost, reportButton } = window.RR;
+  let lastPricingReq = null, lastClaimReq = null;  // rapor butonları için son istekler
   const panel = document.getElementById("insurancePanel");
   const TEAL = "#0D9488";  // sigorta aksanı — kaza/suç rampalarından ayrık
 
@@ -97,6 +98,7 @@
     try { data = await jpost(`${API}/pricing/exposure`, body); }
     catch (e) { toast("Prim hesaplanamadı."); btn.disabled = false; btn.textContent = "Prim hesapla"; return; }
     btn.disabled = false; btn.textContent = "Prim hesapla";
+    lastPricingReq = body;
     renderPricingResult(data);
   });
 
@@ -133,7 +135,8 @@
       `Maruziyet, ${data.n_timestamps} temsili zaman (mevsim×gün×saat) üzerinde gerçek modelle skorlandı.`));
 
     // Doğal dil özeti — yalnız bu karttaki gerçek sayılardan.
-    box.append(window.RR.narrateWidget("pricing", {
+    const prow = el("div"); prow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+    prow.append(window.RR.narrateWidget("pricing", {
       "Yıllık prim tahmini (USD)": pr.premium_usd,
       "Poliçe profili": pr.profile,
       "Segment sayısı": data.segments.length,
@@ -141,6 +144,8 @@
       "Maruziyet (km)": +data.total_exposure_km.toFixed(3),
       "Taban prim (USD)": pr.base_rate_usd,
     }));
+    if (lastPricingReq) prow.append(reportButton("pricing", () => lastPricingReq));
+    box.append(prow);
   }
 
   /* --- hasar bağlamı --- */
@@ -160,11 +165,12 @@
     const btn = document.getElementById("insClaimGo");
     btn.disabled = true; btn.textContent = "Getiriliyor…";
     let data;
+    const claimReq = { t: isoNow(), address: { lat: claimP[0], lng: claimP[1] } };
     try {
-      data = await jpost(`${API}/pricing/claim`,
-        { t: isoNow(), address: { lat: claimP[0], lng: claimP[1] } });
+      data = await jpost(`${API}/pricing/claim`, claimReq);
     } catch (e) { toast("Bağlam alınamadı."); btn.disabled = false; btn.textContent = "Bağlamı getir"; return; }
     btn.disabled = false; btn.textContent = "Bağlamı getir";
+    lastClaimReq = claimReq;
     renderClaimResult(data);
   });
 
@@ -191,6 +197,20 @@
     );
     box.append(kv);
     box.append(el("p", "note", data.note));
+
+    // Doğal dil özeti + hasar bağlamı raporu (yalnız bu karttaki gerçek sayılardan).
+    const crow = el("div"); crow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+    const cfacts = {
+      "Risk skoru (0-100)": data.risk_score,
+      "Ağ persentili": +data.network_percentile.toFixed(0),
+    };
+    if (data.interval) {
+      cfacts["Belirsizlik bandı alt"] = data.interval[0];
+      cfacts["Belirsizlik bandı üst"] = data.interval[1];
+    }
+    crow.append(window.RR.narrateWidget("claim", cfacts));
+    if (lastClaimReq) crow.append(reportButton("claim", () => lastClaimReq));
+    box.append(crow);
   }
 
   window.RR.insurance = { setTab, addPoint };

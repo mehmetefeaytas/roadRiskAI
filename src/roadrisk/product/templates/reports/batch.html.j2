@@ -1,0 +1,51 @@
+{% extends "reports/base.html.j2" %}
+{% set t = ctx.total %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · Yöntem: {{ ctx.method }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor, bir depo ve {{ ctx.ordered_stops|length - 1 }} teslimat noktası için
+risk-maliyet dengeli bir ziyaret sırası önerir. Sıralama sezgiseldir (en-yakın-komşu + 2-opt);
+optimal tur garanti edilmez (<span class="lbl lbl-varsayim">VARSAYIM: {{ ctx.method }}</span>).</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">{{ (t.distance_m / 1000) | round(1) }} km</div><div class="k">Toplam mesafe</div></div>
+  <div class="stat"><div class="v">{{ t.time_min | round(0) }} dk</div><div class="k">Toplam süre</div></div>
+  <div class="stat"><div class="v">${{ t.ops_usd | round(2) }}</div><div class="k">Operasyon maliyeti</div></div>
+  <div class="stat"><div class="v">${{ t.safety_usd | round(2) }}</div><div class="k">Güvenlik maliyeti</div></div>
+  <div class="stat"><div class="v">${{ t.total_usd | round(2) }}</div><div class="k">Toplam maliyet</div></div>
+</div>
+
+<h2>1. Ziyaret sırası</h2>
+<table>
+  <tr><th class="num">Sıra</th><th>Nokta</th><th class="num">Enlem</th><th class="num">Boylam</th></tr>
+  {% for st in ctx.ordered_stops %}
+  <tr><td class="num">{{ st.order }}</td>
+      <td>{% if st.stop_index < 0 %}Depo{% else %}Durak {{ st.stop_index + 1 }}{% endif %}</td>
+      <td class="num">{{ st.lat | round(5) }}</td><td class="num">{{ st.lng | round(5) }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>2. Bacak dökümü</h2>
+<table>
+  <tr><th>#</th><th class="num">Mesafe (km)</th><th class="num">Süre (dk)</th>
+      <th class="num">Ort. risk</th><th class="num">Ops ($)</th><th class="num">Güvenlik ($)</th></tr>
+  {% for leg in ctx.legs %}
+  <tr><td>{{ loop.index }}</td>
+      <td class="num">{{ (leg.distance_m / 1000) | round(1) }}</td>
+      <td class="num">{{ leg.time_min | round(1) }}</td>
+      <td class="num">{{ leg.mean_risk | round(1) }}</td>
+      <td class="num">{{ leg.ops_usd | round(2) }}</td>
+      <td class="num">{{ leg.safety_usd | round(2) }}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">{{ ctx.note }} — {{ ctx.n_dijkstra }} en-kısa-yol sorgusu, {{ ctx.elapsed_ms }} ms.</p>
+{% endblock %}
+
+{% block honesty_extra %}
+Operasyon maliyeti (zaman + yakıt) ve güvenlik maliyeti (λ·kaza + μ·suç) config aktüeryal/persona
+varsayımlarıyla hesaplanır (<span class="lbl lbl-varsayim">VARSAYIM</span>). Ziyaret sırası optimal
+değildir; büyük filolar için özel VRP çözücü önerilir.
+{% endblock %}

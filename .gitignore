@@ -53,3 +53,7 @@ data/la/
 models/la/
 models/*.grid.npz
 web/tiles/
+
+# İstek-üzerine üretilen rapor arşivi (runtime artifact — commit edilmez)
+reports/generated/
+reports/*/generated/

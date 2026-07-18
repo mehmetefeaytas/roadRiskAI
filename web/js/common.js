@@ -74,6 +74,36 @@ function narrateWidget(kind, facts) {
   wrap.append(btn, out);
   return wrap;
 }
+function reportButton(kind, getParams, label) {
+  // Sonuç kartlarına eklenen "Rapor oluştur" düğmesi. /report/render sunucuda
+  // sonucu YENİDEN HESAPLAR (istemci sayısına güvenilmez), bölümlü doğal dil
+  // özetiyle zengin HTML rapor döner; yeni sekmede açılır (Yazdır→PDF).
+  const btn = el("button", null, label || "📄 Rapor oluştur");
+  btn.style.cssText = "margin-top:10px;background:#4F46E5;color:#fff;border:none;" +
+    "border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer";
+  btn.onclick = async () => {
+    const params = (typeof getParams === "function") ? getParams() : getParams;
+    if (params === null || params === undefined) return;  // geçersiz girdi → sessiz çık
+    const old = btn.textContent;
+    btn.disabled = true; btn.textContent = "📄 Rapor hazırlanıyor…";
+    try {
+      const r = await fetch(withRegion(`${API}/report/render`), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, params }),
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      const html = await r.text();
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      toast("Rapor oluşturulamadı.");
+    } finally {
+      btn.disabled = false; btn.textContent = old;
+    }
+  };
+  return btn;
+}
 function riskColor(s) {
   const stops = [[0, [23, 166, 115]], [40, [230, 167, 0]], [70, [242, 102, 43]], [100, [220, 39, 67]]];
   s = Math.max(0, Math.min(100, s));
@@ -420,6 +450,24 @@ async function selectSegment(sid) {
   renderDetail(exp.detail);
   loadSparkline(sid);
   loadMonthly(sid);
+
+  // Rapor + karşılaştırma aksiyonları (segCard içinde idempotent tek satır).
+  const segCardEl = document.getElementById("segCard");
+  if (segCardEl) {
+    let rrow = document.getElementById("segReportRow");
+    if (!rrow) {
+      rrow = el("div"); rrow.id = "segReportRow";
+      rrow.style.cssText = "margin-top:10px;display:flex;gap:8px;flex-wrap:wrap";
+      segCardEl.appendChild(rrow);
+    }
+    rrow.replaceChildren();
+    rrow.append(reportButton("segment", () => ({ segment_id: sid, t: isoNow(), hour: 18 })));
+    const cmp = el("button", null, "⊕ Karşılaştırmaya ekle");
+    cmp.style.cssText = "background:#0F766E;color:#fff;border:none;border-radius:8px;" +
+      "padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer";
+    cmp.onclick = () => compareTray.add(sid);
+    rrow.append(cmp);
+  }
 }
 
 function renderDetail(d) {
@@ -663,8 +711,97 @@ function resetForRegion() {
   if (hint) hint.hidden = false;
 }
 
+async function openReportArchive() {
+  // Üretilmiş raporların arşivini gösteren basit overlay; tıklama yeni sekmede açar.
+  const back = el("div");
+  back.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:2000;" +
+    "display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px";
+  const box = el("div");
+  box.style.cssText = "background:#fff;border-radius:14px;max-width:560px;width:100%;" +
+    "max-height:82vh;overflow:auto;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.3)";
+  const head = el("div"); head.style.cssText = "display:flex;justify-content:space-between;align-items:center";
+  const h = el("h3", null, "🗂 Rapor arşivi"); h.style.cssText = "margin:0;font-size:16px;color:#312E81";
+  const x = el("button", null, "✕"); x.style.cssText = "border:none;background:none;font-size:18px;cursor:pointer;color:#6B7280";
+  x.onclick = () => back.remove();
+  head.append(h, x);
+  const list = el("div"); list.style.cssText = "margin-top:12px";
+  list.append(el("p", null, "Yükleniyor…"));
+  box.append(head, list); back.append(box);
+  back.onclick = (e) => { if (e.target === back) back.remove(); };
+  document.body.append(back);
+  try {
+    const items = await jget(`${API}/report/list`);
+    list.replaceChildren();
+    if (!items.length) { list.append(el("p", null, "Henüz üretilmiş rapor yok.")); return; }
+    items.forEach(it => {
+      const row = el("a", null);
+      row.href = withRegion(`${API}/report/open/${encodeURIComponent(it.name)}`);
+      row.target = "_blank";
+      row.style.cssText = "display:flex;justify-content:space-between;gap:10px;padding:9px 11px;" +
+        "border:1px solid #E5E7EB;border-radius:9px;margin-bottom:7px;text-decoration:none;color:#1F2430";
+      const left = el("div");
+      left.append(el("div", null, it.title));
+      const meta = el("div", null, it.created); meta.style.cssText = "font-size:11.5px;color:#6B7280;margin-top:2px";
+      left.append(meta);
+      const open = el("span", null, "Aç ↗"); open.style.cssText = "color:#4F46E5;font-weight:600;font-size:12.5px;white-space:nowrap";
+      row.append(left, open);
+      list.append(row);
+    });
+  } catch (e) {
+    list.replaceChildren(el("p", null, "Arşiv yüklenemedi."));
+  }
+}
+
+/* Segment karşılaştırma tepsisi: seçili segment ID'lerini toplar, ≥2 olunca
+   "Karşılaştırma raporu" düğmesi gösterir (kind=compare). */
+const compareTray = {
+  ids: [],
+  _tray: null,
+  add(sid) {
+    if (!sid || this.ids.includes(sid)) { toast("Segment zaten listede."); return; }
+    this.ids.push(sid); this._render(); toast(`Karşılaştırmaya eklendi (${this.ids.length}).`);
+  },
+  clear() { this.ids = []; this._render(); },
+  _render() {
+    if (!this._tray) {
+      this._tray = el("div");
+      this._tray.style.cssText = "position:fixed;left:14px;bottom:84px;z-index:1500;background:#fff;" +
+        "border:1px solid #D8DCE6;border-radius:12px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.18);" +
+        "max-width:280px;font-size:12.5px";
+      document.body.append(this._tray);
+    }
+    this._tray.replaceChildren();
+    if (!this.ids.length) { this._tray.style.display = "none"; return; }
+    this._tray.style.display = "block";
+    const title = el("div", null, `⊕ Karşılaştırma (${this.ids.length} segment)`);
+    title.style.cssText = "font-weight:700;color:#312E81;margin-bottom:6px";
+    this._tray.append(title);
+    this.ids.forEach(sid => {
+      const chip = el("span", null, sid);
+      chip.style.cssText = "display:inline-block;background:#EEF1F9;border-radius:6px;padding:2px 6px;" +
+        "margin:0 5px 5px 0;font-size:11px;color:#3730A3";
+      this._tray.append(chip);
+    });
+    const row = el("div"); row.style.cssText = "margin-top:4px;display:flex;gap:8px;align-items:center";
+    if (this.ids.length >= 2) {
+      row.append(reportButton("compare",
+        () => ({ segment_ids: this.ids.slice(), t: isoNow() }),
+        "📄 Karşılaştırma raporu"));
+    } else {
+      const hint = el("span", null, "En az 2 segment ekleyin"); hint.style.cssText = "color:#6B7280;font-size:11.5px";
+      row.append(hint);
+    }
+    const clr = el("button", null, "Temizle");
+    clr.style.cssText = "margin-top:10px;background:none;border:none;color:#B91C1C;cursor:pointer;font-size:11.5px";
+    clr.onclick = () => this.clear();
+    row.append(clr);
+    this._tray.append(row);
+  },
+};
+
 window.RR = {
-  API, state, bus, map, el, riskColor, crimeColor, narrateWidget,
+  API, state, bus, map, el, riskColor, crimeColor, narrateWidget, reportButton,
+  openReportArchive, compareTray,
   isoNow, dateNow, isoAt, tw, toast, jget, jpost, withRegion,
   refreshSegments, refreshWeather, selectSegment, focusSegment, clearFocus,
   resetForRegion, paintTime, onTimeChanged, slider, tryLocalBasemap, mountBasemap,

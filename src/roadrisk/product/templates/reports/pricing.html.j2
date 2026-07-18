@@ -1,0 +1,48 @@
+{% extends "reports/base.html.j2" %}
+{% set pr = ctx.pricing %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %} · Mod: {{ ctx.mode }} · Kaynak: {{ ctx.resolved_from }} · Profil: {{ pr.profile }}{% endblock %}
+
+{% block intro %}
+<p class="lead">Bu rapor, bir poliçenin yıllık risk maruziyetini ve tahmini primini özetler.
+Maruziyet gerçek modelden (zaman-ağırlıklı ızgara, {{ ctx.n_timestamps }} zaman noktası —
+<span class="lbl lbl-gercek">GERÇEK</span>); prim ise config aktüeryal varsayımlarıyla
+hesaplanır (<span class="lbl lbl-varsayim">VARSAYIM</span>).</p>
+{% endblock %}
+
+{% block body %}
+<div class="stats">
+  <div class="stat"><div class="v">${{ pr.premium_usd | round(2) }}</div><div class="k">Yıllık tahmini prim</div></div>
+  <div class="stat"><div class="v">{{ ctx.total_exposure_km | round(1) }} km</div><div class="k">Yıllık risk maruziyeti</div></div>
+  <div class="stat"><div class="v">{{ ctx.mean_risk | round(1) }}</div><div class="k">Ortalama risk skoru</div></div>
+  <div class="stat"><div class="v">{{ ctx.segments|length }}</div><div class="k">Kapsanan segment</div></div>
+</div>
+
+<h2>1. Prim dökümü</h2>
+<table>
+  <tr><th>Kalem</th><th class="num">Değer</th><th>Etiket</th></tr>
+  <tr><td>Taban prim</td><td class="num">${{ pr.base_rate_usd | round(2) }}</td><td><span class="lbl lbl-varsayim">VARSAYIM</span></td></tr>
+  <tr><td>Yük çarpanı (profil)</td><td class="num">{{ pr.load_multiplier }}×</td><td><span class="lbl lbl-varsayim">VARSAYIM</span></td></tr>
+  <tr><td>Risk yükü</td><td class="num">${{ pr.risk_load_usd | round(2) }}</td><td><span class="lbl lbl-gercek">GERÇEK maruziyet × varsayım</span></td></tr>
+  <tr><td><strong>Yıllık prim</strong></td><td class="num"><strong>${{ pr.premium_usd | round(2) }}</strong></td><td></td></tr>
+</table>
+<p class="muted">{{ pr.note }}</p>
+
+<h2>2. Segment maruziyet dökümü</h2>
+<table>
+  <tr><th>Segment</th><th class="num">Ort. risk</th><th class="num">Uzunluk (m)</th><th class="num">Maruziyet (km)</th></tr>
+  {% for seg in ctx.segments[:40] %}
+  <tr><td>{{ seg.segment_id }}</td>
+      <td class="num">{{ seg.mean_risk | round(1) }}</td>
+      <td class="num">{{ seg.length_m | round(0) }}</td>
+      <td class="num">{{ seg.exposure_km | round(3) }}</td></tr>
+  {% endfor %}
+</table>
+{% if ctx.segments|length > 40 %}<p class="muted">İlk 40 segment gösterildi (toplam {{ ctx.segments|length }}).</p>{% endif %}
+{% endblock %}
+
+{% block honesty_extra %}
+Prim tahmini AKTÜERYAL DEĞİLDİR: taban prim ve yük çarpanı config varsayımıdır
+(<span class="lbl lbl-varsayim">VARSAYIM</span>); yalnız risk maruziyeti kısmı modelden gelir.
+Gerçek fiyatlandırma için aktüer onayı gerekir.
+{% endblock %}

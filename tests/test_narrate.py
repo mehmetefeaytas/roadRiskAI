@@ -110,3 +110,56 @@ def test_narrate_ollama_kapali_none(monkeypatch) -> None:
 
 def test_narrate_bos_facts_none() -> None:
     assert narrate.narrate("report", {}, _cfg(True)) is None
+
+
+# --- v6: bölümlü (detail) narration + enumeration temizliği + retry ---
+
+def test_detail_prompt_uc_baslik_ister() -> None:
+    p = narrate._build_prompt("executive", {"a": 1}, detail=True)
+    assert "Durum değerlendirmesi:" in p
+    assert "Öne çıkan bulgular:" in p
+    assert "Önerilen aksiyon:" in p
+
+
+def test_deterministik_ozet_detail_uc_baslik() -> None:
+    out = narrate.deterministic_summary({"Model": 26.05}, detail=True)
+    assert "Durum değerlendirmesi:" in out
+    assert "Öne çıkan bulgular:" in out
+    assert "Önerilen aksiyon:" in out
+    assert "26.05" in out
+
+
+def test_enumeration_strip_sira_no_kaldirir() -> None:
+    txt = "1. Durum: 20 segment\n2) Öne: risk 87"
+    out = narrate._strip_enumeration(txt)
+    assert out.startswith("Durum")
+    assert "Öne: risk 87" in out
+    # Ondalık sayı satır başında değilse bozulmaz.
+    assert narrate._strip_enumeration("Model 26.05 yakaladı") == "Model 26.05 yakaladı"
+
+
+def test_num_ok_tam_esitlik_dort_ondalik() -> None:
+    # 4 ondalıklı gerçek değer birebir yazılırsa geçmeli (yuvarlama kaçırmasın).
+    assert narrate._num_ok(26.0451, [26.0451]) is True
+
+
+def test_narrate_enumeration_temizlenip_gecer(monkeypatch) -> None:
+    # LLM verileri numaralı liste olarak yazsa bile sıra no'ları temizlenir → geçer.
+    monkeypatch.setattr(
+        narrate, "_request_narration",
+        lambda prompt, cfg: "1. Durum: 20 segment tarandı\n2. Öne: en riskli skor 87",
+    )
+    out = narrate.narrate("report", {"segment": 20, "risk": 87}, _cfg(True), detail=True)
+    assert out is not None
+    assert "20 segment" in out and "1. Durum" not in out
+
+
+def test_narrate_retry_ikinci_denemede_temiz(monkeypatch) -> None:
+    # İlk çıktı uydurma sayı içerir (reddedilir), ikincisi temiz → temiz döner.
+    seq = iter([
+        "Risk %999 arttı.",                 # 999 girdide yok → red
+        "20 segment tarandı; skor 87.",     # temiz → kabul
+    ])
+    monkeypatch.setattr(narrate, "_request_narration", lambda prompt, cfg: next(seq))
+    out = narrate.narrate("report", {"segment": 20, "risk": 87}, _cfg(True))
+    assert out is not None and "20 segment" in out
