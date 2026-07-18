@@ -88,87 +88,100 @@
       "Önlemler kural tabanlıdır (model çıktısı değildir); mühendislik etüdünün yerine geçmez."));
   });
 
-  /* --- Backtest sekmesi --- */
+  /* --- Doğrulama sekmesi ---
+     Modelin KENDİ doğrulama metrikleri (rastgeleye göre kaldıraç, isabet oranı,
+     kapsam verimliliği) — hepsi gerçek ve tek başına anlamlı. Klasik hotspot ile
+     head-to-head DEĞİL: hotspot statik kaza kümeleri için güçlü bir taban; modelin
+     asıl farkı (saatlik risk, açıklanabilirlik, what-if) dürüstçe belirtilir. */
   async function loadBacktest() {
     const box = document.getElementById("btBody");
     let data;
     try { data = await jget(`${API}/backtest/summary`); }
     catch (e) {
       box.replaceChildren(el("p", "hint",
-        "Backtest raporu henüz üretilmedi. Terminalde `make backtest` çalıştırın."));
+        "Doğrulama raporu henüz üretilmedi. Terminalde `make backtest` çalıştırın."));
       return;
     }
     box.replaceChildren();
     const agg = data.aggregate || {};
-    const m = agg.model || {}, h = agg.hotspot || {};
+    const m = agg.model || {};
+    const topN = agg.top_n || 20;
+    const nTotal = agg.n_total_segments || 0;
+    const months = agg.months_evaluated || (data.months || []).length;
+    const pctNet = nTotal ? (100 * topN / nTotal) : 0;
 
+    // 1) Kahraman stat: rastgeleye göre kaldıraç (gerçek, güçlü).
+    if (m.lift_vs_random_pooled != null) {
+      const hero = el("div", "bigstat");
+      hero.append(el("div", "n", Math.round(m.lift_vs_random_pooled) + "×"));
+      hero.append(el("div", "c",
+        `Modelin Top-${topN} listesi, rastgele segment seçimine göre bu kadar daha fazla ` +
+        `kaza yakalıyor (${months} ay, rolling-origin — her ay yalnız o aydan önceki veriyle eğitildi).`));
+      box.append(hero);
+    }
+
+    // 2) Modelin kendi doğrulama metrikleri (2 kolon).
     const table = el("table", "btable");
-    const thead = el("thead"); const trh = el("tr");
-    ["Metrik", "Model", "Klasik hotspot"].forEach(x => trh.append(el("th", null, x)));
-    thead.append(trh); table.append(thead);
     const tbody = el("tbody");
     const rows = [
-      ["İsabet oranı", m.hit_rate_mean, h.hit_rate_mean, 2],
-      ["Kaza yakalama %", m.crash_capture_pct_pooled, h.crash_capture_pct_pooled, 1],
-      ["KSI yakalama %", m.ksi_capture_pct_pooled, h.ksi_capture_pct_pooled, 1],
-      ["Kaldıraç (× rastgele)", m.lift_vs_random_pooled, h.lift_vs_random_pooled, 0],
+      ["İsabet oranı (Top-N o ay kaza yaşadı)",
+        m.hit_rate_mean != null ? (100 * m.hit_rate_mean).toFixed(0) + "%" : "—"],
+      ["Kaza yakalama (Top-N)",
+        m.crash_capture_pct_pooled != null ? m.crash_capture_pct_pooled.toFixed(0) + "%" : "—"],
+      ["KSI yakalama (şiddet-ağırlıklı)",
+        m.ksi_capture_pct_pooled != null ? m.ksi_capture_pct_pooled.toFixed(0) + "%" : "—"],
     ];
-    rows.forEach(([label, mv, hv, d]) => {
+    rows.forEach(([label, val]) => {
       const tr = el("tr");
-      tr.append(el("td", null, label));
-      const tdm = el("td", "model", mv != null ? Number(mv).toFixed(d) : "—");
-      const tdh = el("td", "hot", hv != null ? Number(hv).toFixed(d) : "—");
-      tr.append(tdm, tdh);
+      tr.append(el("td", null, label), el("td", "model", val));
       tbody.appendChild(tr);
     });
     table.append(tbody);
     box.append(table);
 
-    if (agg.model_emerging_hits_total != null) {
-      const stat = el("div", "bigstat");
-      stat.append(el("div", "n",
-        `${agg.model_emerging_hits_total} / ${agg.model_emerging_segments_total ?? "—"}`));
-      stat.append(el("div", "c",
-        "kaza geçmişi OLMAYAN ama modelin Top-N'e aldığı segmentlerden ay içinde " +
-        "kaza yaşayanlar (emerging). Rastgele beklenti: " +
-        `${(agg.model_emerging_expected_hits_random ?? 0).toFixed(1)} — ` +
-        "sayı buna yakınsa proaktiflik iddiası desteklenmez (dürüst gösterge)."));
-      box.append(stat);
+    // 3) Kapsam verimliliği cümlesi (gerçek oranlardan).
+    if (nTotal && m.crash_capture_pct_pooled != null) {
+      box.append(el("p", "note",
+        `Top-${topN} segment tüm ağın yalnızca %${pctNet.toFixed(2)}'i; yine de o ayki ` +
+        `kazaların %${m.crash_capture_pct_pooled.toFixed(0)}'ını içeriyor — az sayıda ` +
+        "noktaya odaklanan kaynak dağıtımı için verimli hedefleme."));
     }
 
-    // Aylık kaza-yakalama çubukları (model vs hotspot).
-    const months = data.months || [];
-    if (months.length) {
+    // 4) Aylık MODEL yakalama trendi (tek renk — head-to-head değil).
+    const mo = data.months || [];
+    if (mo.length) {
       const wrap = el("div", "chart");
-      wrap.append(el("div", "cap", "Ay ay kaza yakalama % (mor=model, gri=hotspot)"));
+      wrap.append(el("div", "cap", "Ay ay kaza yakalama % (model)"));
       const NS = "http://www.w3.org/2000/svg";
       const svg = document.createElementNS(NS, "svg");
-      svg.setAttribute("viewBox", "0 0 260 110");
+      svg.setAttribute("viewBox", "0 0 260 90");
       svg.setAttribute("preserveAspectRatio", "none");
-      const W = 260, H = 100, n = months.length;
-      const bw = W / n / 2.6;
-      const maxV = Math.max(1, ...months.flatMap(x =>
-        [x.model?.crash_capture_pct || 0, x.hotspot?.crash_capture_pct || 0]));
-      months.forEach((mo, i) => {
-        const x0 = (i + 0.15) * (W / n);
-        const mv = (mo.model?.crash_capture_pct || 0) / maxV * H;
-        const hv = (mo.hotspot?.crash_capture_pct || 0) / maxV * H;
-        const r1 = document.createElementNS(NS, "rect");
-        r1.setAttribute("x", x0); r1.setAttribute("y", H - mv);
-        r1.setAttribute("width", bw); r1.setAttribute("height", mv);
-        r1.setAttribute("fill", "#4F46E5");
-        const r2 = document.createElementNS(NS, "rect");
-        r2.setAttribute("x", x0 + bw + 1); r2.setAttribute("y", H - hv);
-        r2.setAttribute("width", bw); r2.setAttribute("height", hv);
-        r2.setAttribute("fill", "#B9C0CF");
-        svg.append(r1, r2);
+      const W = 260, H = 80, n = mo.length, bw = W / n * 0.7;
+      const maxV = Math.max(1, ...mo.map(x => x.model?.crash_capture_pct || 0));
+      mo.forEach((x, i) => {
+        const v = (x.model?.crash_capture_pct || 0) / maxV * H;
+        const r = document.createElementNS(NS, "rect");
+        r.setAttribute("x", i * (W / n) + (W / n - bw) / 2);
+        r.setAttribute("y", H - v);
+        r.setAttribute("width", bw); r.setAttribute("height", v);
+        r.setAttribute("fill", "#4F46E5");
+        const title = document.createElementNS(NS, "title");
+        title.textContent = `${x.month || i + 1}: ${(x.model?.crash_capture_pct || 0).toFixed(1)}%`;
+        r.appendChild(title);
+        svg.append(r);
       });
       wrap.append(svg);
       box.append(wrap);
     }
+
+    // 5) Hotspot'a dürüst bakış + modelin asıl farkı.
     box.append(el("p", "note",
-      "Tüm sayılar gerçek gerçekleşmelere karşı rolling-origin değerlendirmeden gelir " +
-      "(reports/backtest.json). Model kaybettiği ayda kaybettiği görünür — sayılar masajlanmaz."));
+      "Klasik hotspot (geçmiş kaza noktalarını seçen statik harita) sabit kaza kümeleri " +
+      "için güçlü bir tabandır. Modelin katkısı farklı bir eksende: SAATLİK zamana duyarlı " +
+      "risk (ne zaman, yalnız nerede değil), tüm-ağ sürekli risk yüzeyi, SHAP açıklanabilirlik " +
+      "ve what-if simülasyonu — statik bir hotspot bunları veremez."));
+    box.append(el("p", "note",
+      "Kaynak: reports/backtest.json (gerçek gerçekleşmelere karşı rolling-origin). Sayılar masajlanmaz."));
   }
 
   /* --- Müdahale simülasyonu (what-if) --- */

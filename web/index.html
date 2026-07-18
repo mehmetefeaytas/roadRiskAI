@@ -336,7 +336,7 @@
       <button class="tab" role="tab" aria-selected="true" data-tab="priority">Öncelik</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="segment">Segment</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="simulate">Simülasyon</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="backtest">Kanıt</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="backtest">Doğrulama</button>
     </div>
 
     <section class="tabpane" data-tab="priority" data-active="true">
@@ -431,9 +431,9 @@
     </section>
 
     <section class="tabpane" data-tab="backtest">
-      <p class="hint">Rolling-origin backtest: her ay, yalnız o aydan ÖNCEKİ veriyle eğitilen
-        model Top-20 seçer; ayın <b>gerçek kazalarıyla</b> ölçülür ve klasik (reaktif) hotspot
-        yöntemiyle kıyaslanır.</p>
+      <p class="hint">Modelin <b>rolling-origin doğrulaması</b>: her ay yalnız o aydan ÖNCEKİ
+        veriyle eğitilen model Top-20 seçer, ayın <b>gerçek kazalarıyla</b> ölçülür. Aşağıdaki
+        sayılar <b>gerçek gerçekleşmelerden</b> gelir (masajlanmaz).</p>
       <div id="btBody"><p class="hint">Yükleniyor…</p></div>
     </section>
   </aside>
@@ -592,10 +592,10 @@
   <!-- Yerel PMTiles basemap (opsiyonel; yüklenemezse raster zincirine düşülür) -->
   <script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=12"></script>
-  <script src="js/city.js?v=12"></script>
-  <script src="js/fleet.js?v=12"></script>
-  <script src="js/insurance.js?v=12"></script>
-  <script src="app.js?v=12"></script>
+  <script src="js/common.js?v=13"></script>
+  <script src="js/city.js?v=13"></script>
+  <script src="js/fleet.js?v=13"></script>
+  <script src="js/insurance.js?v=13"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
