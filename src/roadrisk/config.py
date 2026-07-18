@@ -72,6 +72,9 @@ class CrimeConfig(BaseModel):
     """
 
     socrata_url: str = "https://data.sfgov.org/resource/wg3w-h783.json"
+    # ArcGIS FeatureServer katman URL'leri (Sacramento gibi Socrata-dışı
+    # portallar; boş değilse Socrata yerine bu katmanlar sayfalı indirilir).
+    arcgis_urls: list[str] = Field(default_factory=list)
     kernel_sigma_m: float = 150.0
     cutoff_m: float = 450.0
     # Sağlayıcı alan eşlemesi — her şehir portalının şeması farklıdır:
@@ -161,6 +164,9 @@ class Config(BaseModel):
     route_cost: RouteCostConfig = Field(default_factory=RouteCostConfig)
     personas: dict[str, PersonaConfig] = Field(default_factory=dict)
     crime: CrimeConfig | None = None
+    # Bölge model artifact dizini (repo köküne göre). None → kural:
+    # san_francisco→models/, diğer bölgeler→models/<slug> (resolve_models_dir).
+    models_dir: str | None = None
 
     model: ModelConfig = Field(default_factory=ModelConfig)
 
@@ -227,6 +233,21 @@ def load_config(
 def get_config() -> Config:
     """Süreç boyunca tek sefer yüklenen paylaşımlı konfigürasyon."""
     return load_config()
+
+
+def resolve_models_dir(slug: str, cfg: Config) -> Path:
+    """Bölgenin model artifact dizinini çözer (API çoklu-bölge yüklemesi için).
+
+    Öncelik: `cfg.models_dir` (bölge yaml'ında açık beyan) → kural:
+    `san_francisco` → `models/`, diğerleri → `models/<slug>`.
+    NOT: `ROADRISK_MODELS_DIR` ortam değişkeni EĞİTİM süreçleri içindir
+    (baseline.MODELS_DIR modül sabiti); API bölge başına bu fonksiyonu kullanır.
+    """
+    if cfg.models_dir:
+        return REPO_ROOT / cfg.models_dir
+    if slug == "san_francisco":
+        return REPO_ROOT / "models"
+    return REPO_ROOT / "models" / slug
 
 
 class Settings(BaseSettings):

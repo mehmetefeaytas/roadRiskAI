@@ -84,22 +84,23 @@ def test_resolve_time_modlari(client) -> None:
     """Geçmiş → replay; gelecek 48s içi → forecast; ötesi kelepçelenir."""
     import pandas as pd
 
-    from roadrisk.api.main import _resolve_time
+    from roadrisk.api.main import _r, _resolve_time
 
-    ts, mode = _resolve_time(pd.Timestamp("2023-02-15T18:00:00Z").to_pydatetime())
+    r = _r(None)  # birincil bölge (çoklu-bölge imzası)
+    ts, mode = _resolve_time(pd.Timestamp("2023-02-15T18:00:00Z").to_pydatetime(), r)
     assert mode == "replay"
 
     now = pd.Timestamp.now(tz="UTC").floor("h")
-    ts, mode = _resolve_time((now + pd.Timedelta(hours=24)).to_pydatetime())
+    ts, mode = _resolve_time((now + pd.Timedelta(hours=24)).to_pydatetime(), r)
     assert mode == "forecast"
     assert ts == now + pd.Timedelta(hours=24)
 
     # Veri penceresi ile bugün arasındaki boşluk → pencere sonuna replay.
-    ts, mode = _resolve_time(pd.Timestamp("2024-06-01T00:00:00Z").to_pydatetime())
+    ts, mode = _resolve_time(pd.Timestamp("2024-06-01T00:00:00Z").to_pydatetime(), r)
     assert mode == "replay"
 
     # +48s ötesi → son tahmin saatine kelepçe.
-    ts, mode = _resolve_time((now + pd.Timedelta(hours=90)).to_pydatetime())
+    ts, mode = _resolve_time((now + pd.Timedelta(hours=90)).to_pydatetime(), r)
     assert mode == "forecast"
     assert ts == now + pd.Timedelta(hours=48)
 

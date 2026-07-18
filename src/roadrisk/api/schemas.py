@@ -14,7 +14,29 @@ class HealthResponse(BaseModel):
     date_start: str
     date_end: str
     crime_layer: bool = False
+    regions_loaded: list[str] = []
     note: str = "Simüle gerçek zamanlı (geçmiş veri replay)."
+
+
+class RegionInfo(BaseModel):
+    """Yüklü bir bölgenin arayüz seçicisi için özeti."""
+
+    key: str
+    name: str
+    primary: bool
+    n_segments: int
+    center: dict  # {"lat": .., "lng": ..}
+    bbox: dict    # {"north","south","east","west"}
+    date_start: str
+    date_end: str
+    models: list[str]
+    crime_layer: bool
+    ksi: bool
+
+
+class RegionsResponse(BaseModel):
+    primary: str
+    regions: list[RegionInfo]
 
 
 class RiskFactor(BaseModel):

@@ -12,6 +12,8 @@ bbox:
   east: -122.220
   west: -122.310
 
+models_dir: "models/oakland"
+
 paths:
   raw: "data/oakland/raw"
   interim: "data/oakland/interim"

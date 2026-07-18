@@ -133,10 +133,11 @@ class KsiService:
         self._risk_svc = risk_svc
 
     @classmethod
-    def load(cls, risk_svc, cfg: Config | None = None):  # noqa: ANN001, ANN206
+    def load(cls, risk_svc, cfg: Config | None = None, models_dir=None):  # noqa: ANN001, ANN206
         """Kaydedilmiş KSI modelini yükler; artifact yoksa None döner."""
-        path = baseline.MODELS_DIR / KSI_MODEL_FILE
-        meta_path = baseline.MODELS_DIR / KSI_META_FILE
+        d = models_dir or baseline.MODELS_DIR
+        path = d / KSI_MODEL_FILE
+        meta_path = d / KSI_META_FILE
         if not path.exists() or not meta_path.exists():
             logger.warning("KSI artifact yok (%s); KSI servisi kapalı.", path)
             return None

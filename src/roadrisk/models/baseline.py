@@ -541,14 +541,21 @@ def refit_uncertainty(cfg: Config | None = None) -> float:
     return float(coverage)
 
 
-def load_trained() -> tuple[CatBoostClassifier, RiskCalibrator, dict]:
-    """Kaydedilmiş model + kalibratör + öznitelik meta verisini yükler."""
+def load_trained(
+    models_dir: Path | None = None,
+) -> tuple[CatBoostClassifier, RiskCalibrator, dict]:
+    """Kaydedilmiş model + kalibratör + öznitelik meta verisini yükler.
+
+    `models_dir`: bölge-başına artifact dizini (çoklu-bölge API);
+    verilmezse modül varsayılanı `MODELS_DIR` (geri uyumlu).
+    """
+    d = models_dir or MODELS_DIR
     model = CatBoostClassifier()
-    model.load_model(str(MODELS_DIR / MODEL_FILE))
+    model.load_model(str(d / MODEL_FILE))
     calibrator = RiskCalibrator.from_json(
-        json.loads((MODELS_DIR / CALIBRATOR_FILE).read_text(encoding="utf-8"))
+        json.loads((d / CALIBRATOR_FILE).read_text(encoding="utf-8"))
     )
-    meta = json.loads((MODELS_DIR / FEATURE_META_FILE).read_text(encoding="utf-8"))
+    meta = json.loads((d / FEATURE_META_FILE).read_text(encoding="utf-8"))
     return model, calibrator, meta
 
 

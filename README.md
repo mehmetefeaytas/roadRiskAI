@@ -124,6 +124,15 @@ ROADRISK_REGION=los_angeles ROADRISK_MODELS_DIR=models/la make data features tra
 `config/regions/*.yaml` taban config üzerine derin-birleşir; veri/model yolları SF'den
 izole edilir. LA koşu sonucu: `reports/region_swap_la.md`.
 
+**Çoklu-bölge servis (v3):** API birden çok bölgeyi TEK süreçte sunar:
+
+```bash
+ROADRISK_REGIONS="san_francisco,los_angeles,oakland,sacramento,san_jose" make serve
+```
+İlk bölge birinceldir (region parametresiz istekler ona gider — geri uyumlu);
+arayüzde üst şeritte bölge seçici belirir, `GET /regions` yetenekleri listeler
+(STGNN yalnız SF'de, suç katmanı bölgeye göre). Yüklenemeyen bölge loglanıp atlanır.
+
 Suç katmanı **sağlayıcı-parametriktir** (`crime.field_map`): her şehrin açık veri şeması
 farklı olsa da aynı indeks pipeline'ı çalışır. Doğrulanmış kaynaklar (hepsi loginsiz Socrata):
 

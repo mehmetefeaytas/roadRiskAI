@@ -1,0 +1,51 @@
+# Sacramento — merkez bölge. Suç kaynağı ArcGIS FeatureServer (Socrata değil):
+# City of Sacramento açık verisi, yıllık "Sacramento Report Data" katmanları
+# (2021: 66.838 / 2022: 69.169 / 2023: 65.069 kayıt — canlı doğrulandı).
+# Kullanım:
+#   mkdir -p data/sacramento/raw && ln -sfn ../../raw/crashes data/sacramento/raw/crashes
+#   ROADRISK_REGION=sacramento ROADRISK_MODELS_DIR=models/sacramento \
+#     make data features train
+region_name: "Sacramento (Merkez), California"
+place: null          # bbox'tan graf
+bbox:
+  north: 38.620
+  south: 38.520
+  east: -121.400
+  west: -121.560
+
+models_dir: "models/sacramento"
+
+paths:
+  raw: "data/sacramento/raw"
+  interim: "data/sacramento/interim"
+  processed: "data/sacramento/processed"
+
+crime:
+  # ArcGIS katmanları sayfalı indirilir; tarih filtresi istemci tarafında
+  # (clean_crime, cfg penceresi). Koordinatlar GeoJSON'dan düzleştirilir.
+  arcgis_urls:
+    - "https://services5.arcgis.com/54falWtcpty3V47Z/arcgis/rest/services/Sacramento_Report_Data_2021/FeatureServer/0"
+    - "https://services5.arcgis.com/54falWtcpty3V47Z/arcgis/rest/services/Sacramento_Report_Data_2022/FeatureServer/0"
+    - "https://services5.arcgis.com/54falWtcpty3V47Z/arcgis/rest/services/Sacramento_Report_Data_2023/FeatureServer/0"
+  kernel_sigma_m: 150.0
+  cutoff_m: 450.0
+  serve_model: false
+  field_map:
+    datetime: Occurrence_Date_PT
+    category: Offense_Category
+    lat: _arcgis_lat
+    lon: _arcgis_lon
+  # Gerçek Offense_Category değerlerinden (canlı grup sorgusu) seçildi.
+  category_weights:
+    "HOMICIDE": 1.0
+    "ROBBERY": 1.0
+    "AGG ASSAULT": 0.8
+    "WEAPON OFFENSE": 0.7
+    "ASSAULT": 0.6
+    "BATTERY": 0.5
+    "STOLEN VEHICLE": 0.5
+    "AUTO THEFT": 0.5
+    "VEHICLE THEFT": 0.5
+    "BURGLARY": 0.4
+    "ARSON": 0.4
+    "LARCENY": 0.2

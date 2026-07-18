@@ -1,33 +1,33 @@
-"""Faz 6 + Geliştirme Turu 2: FastAPI serving katmanı.
+"""FastAPI serving katmanı — ÇOKLU BÖLGE (v3 / B1).
 
-Başlangıçta CatBoost servisi (saatlik, tüm ağ) + STGNN servisi (günlük, merkez
-koridor — varsa) + graf + hava + segment merkezleri yüklenir. Skorlama saat
-bazında önbelleğe alınır.
+`ROADRISK_REGIONS="san_francisco,los_angeles,..."` (virgüllü) ile birden çok
+bölge tek süreçte yüklenir; ilk eleman BİRİNCİL bölgedir ve `region` parametresi
+verilmeyen istekler ona gider (geri uyumluluk). Her bölge kendi RiskService +
+graf + suç katmanı + saat-skor önbelleğini taşır (`RegionState`).
 
-Endpoint'ler:
-- GET  /health
-- GET  /segments?bbox=&t=&model=catboost|stgnn   → risk skorlu segment GeoJSON
-- GET  /risk/{segment_id}?t=&detail=false          → skor + SHAP (+ detay)
-- GET  /risk/{segment_id}/timeline?date=           → 24 saatlik risk (sparkline)
-- GET  /hotspots?t=&bbox=&n=                        → en riskli N segment
-- GET  /weather?t=                                  → o anki hava
-- POST /route                                       → en hızlı + en güvenli + segment dökümü
+Endpoint'ler (tümü opsiyonel `region=` alır):
+- GET  /health /regions /models /segments /weather /crime/meta
+- GET  /risk/{id}(+timeline) /hotspots /priority /backtest/summary /report/weekly
+- POST /route /route/alternatives /route/departure_scan
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from roadrisk.api import schemas
-from roadrisk.config import get_config
+from roadrisk.config import Config, load_config, resolve_models_dir
 from roadrisk.data import weather as weather_mod
 from roadrisk.features.crime_index import CrimeIndex
 from roadrisk.models import explain as explain_mod
@@ -35,23 +35,58 @@ from roadrisk.models.predict import RiskService
 from roadrisk.models.stgnn_service import STGNNService
 from roadrisk.routing import safe_route
 
+if TYPE_CHECKING:
+    import geopandas as gpd
+    import networkx as nx
+
 logger = logging.getLogger(__name__)
 
-_state: dict = {}
-_SCORE_CACHE: OrderedDict[str, pd.DataFrame] = OrderedDict()
 _CACHE_MAX = 64
 
 
-def _resolve_time(t: datetime) -> tuple[pd.Timestamp, str]:
-    """İstek zamanını (zaman, mod) çiftine çözer.
+@dataclass
+class RegionState:
+    """Bir bölgenin tüm servis durumları (modeller, tablolar, önbellekler)."""
+
+    slug: str
+    cfg: Config
+    svc: RiskService
+    graph: nx.MultiDiGraph
+    segments: gpd.GeoDataFrame
+    centroids: dict
+    weather: pd.DataFrame
+    geom: dict
+    stgnn: STGNNService | None = None
+    crime: object | None = None  # CrimeIndex | CrimeModelService | None
+    ksi: object | None = None    # KsiService | None
+    score_cache: OrderedDict = field(default_factory=OrderedDict)
+    priority_cache: OrderedDict = field(default_factory=OrderedDict)
+
+
+_regions: dict[str, RegionState] = {}
+_primary: str = "san_francisco"
+
+
+def _r(region: str | None) -> RegionState:
+    """Bölge parametresini çözer; None → birincil bölge (geri uyumlu)."""
+    if region is None:
+        return _regions[_primary]
+    st = _regions.get(region)
+    if st is None:
+        raise HTTPException(
+            404, f"Bölge yüklü değil: {region}. Yüklü bölgeler: {sorted(_regions)}"
+        )
+    return st
+
+
+def _resolve_time(t: datetime, r: RegionState) -> tuple[pd.Timestamp, str]:
+    """İstek zamanını (zaman, mod) çiftine çözer (bölge penceresine göre).
 
     Modlar (dürüstlük — UI rozetleri bu alandan beslenir):
       * ``replay``   — geçmiş veri penceresi (simüle gerçek zamanlı replay).
-        Pencere dışına düşen geçmiş zamanlar pencere sınırına kelepçelenir.
       * ``forecast`` — şimdi..+48s: gerçek Open-Meteo TAHMİN havasıyla skorlama.
-        +48s ötesi son tahmin saatine kelepçelenir.
     """
-    cfg = _state["cfg"]
+    cfg = r.cfg
     ts = pd.Timestamp(t)
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
     ts = ts.floor("h")
@@ -67,56 +102,44 @@ def _resolve_time(t: datetime) -> tuple[pd.Timestamp, str]:
     return min(ts, fc_hi), "forecast"
 
 
-def _clamp_time(t: datetime) -> pd.Timestamp:
-    """Geriye dönük yardımcı: yalnız çözülen zamanı döner."""
-    return _resolve_time(t)[0]
-
-
 def _cache_headers(response: Response, mode: str) -> None:
-    """Replay yanıtları değişmez (geçmiş veri) → tarayıcı önbelleğine izin ver.
-
-    Kaydırıcıda ileri-geri gezinme aynı URL'leri üretir; `max-age` sayesinde
-    tekrar istek hiç ağa çıkmaz. Forecast içerikleri tazedir → no-store.
-    """
+    """Replay yanıtları değişmez → tarayıcı önbelleği; forecast → no-store."""
     if mode == "replay":
         response.headers["Cache-Control"] = "public, max-age=86400"
     else:
         response.headers["Cache-Control"] = "no-store"
 
 
-def _scored(ts: pd.Timestamp) -> pd.DataFrame:
-    """t anındaki tüm segment risklerini (CatBoost, önbellekli) döner."""
+def _scored(r: RegionState, ts: pd.Timestamp) -> pd.DataFrame:
+    """t anındaki tüm segment riskleri (bölge-başına saat önbelleği)."""
     key = ts.isoformat()
-    if key in _SCORE_CACHE:
-        _SCORE_CACHE.move_to_end(key)
-        return _SCORE_CACHE[key]
-    scored = _state["svc"].score_all(ts)
-    _SCORE_CACHE[key] = scored
-    if len(_SCORE_CACHE) > _CACHE_MAX:
-        _SCORE_CACHE.popitem(last=False)
+    cache = r.score_cache
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    scored = r.svc.score_all(ts)
+    cache[key] = scored
+    if len(cache) > _CACHE_MAX:
+        cache.popitem(last=False)
     return scored
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    logging.basicConfig(level=logging.INFO)
-    cfg = get_config()
-    logger.info("Model ve tablolar yükleniyor...")
-    svc = RiskService.load(cfg)
+def _load_region(slug: str) -> RegionState:
+    """Bir bölgenin tüm servislerini yükler (lifespan'dan çağrılır)."""
+    import numpy as np
+
+    cfg = load_config(region=slug)
+    models_dir = resolve_models_dir(slug, cfg)
+    logger.info("[%s] yükleniyor (models_dir=%s)...", slug, models_dir)
+    svc = RiskService.load(cfg, models_dir=models_dir)
     graph = safe_route.roads.load_graph(cfg)
     segments = svc.segments.copy()
     segments["geometry"] = segments.geometry.simplify(0.00005)
-    # Segment merkezleri (hotspot/harita odak için).
     cen = svc.segments.geometry.to_crs(3857).centroid.to_crs(4326)
     centroids = dict(
-        zip(svc.segments["segment_id"], zip(cen.y.to_numpy(), cen.x.to_numpy(), strict=True),
-            strict=True)
+        zip(svc.segments["segment_id"],
+            zip(cen.y.to_numpy(), cen.x.to_numpy(), strict=True), strict=True)
     )
-    # /segments için önceden hesaplanmış hafif geometri önbelleği:
-    # koordinatlar 5 ondalığa (~1 m) yuvarlanır — payload ~%40 küçülür; bbox
-    # filtresi merkez-nokta numpy maskesiyle yapılır (geopandas .cx'ten hızlı).
-    import numpy as np
-
     geom_cache = {
         "ids": segments["segment_id"].to_numpy(),
         "lat": np.array([centroids[s][0] for s in segments["segment_id"]]),
@@ -127,17 +150,16 @@ async def lifespan(app: FastAPI):
             for geom in segments.geometry
         ],
     }
-    # Saatlik hava (rozet için).
     wx = weather_mod.fetch_weather(cfg)
     wx_hourly = wx.groupby("time_utc", as_index=False).mean(numeric_only=True)
-    # STGNN servisi (opsiyonel — checkpoint yoksa None).
+
     try:
-        stgnn = STGNNService.load(cfg)
+        stgnn = STGNNService.load(cfg, models_dir=models_dir)
     except Exception:  # noqa: BLE001
-        logger.exception("STGNN servisi yüklenemedi; yalnızca CatBoost.")
+        logger.exception("[%s] STGNN yüklenemedi; yalnızca CatBoost.", slug)
         stgnn = None
-    # Suç katmanı: varsayılan tarihsel İNDEKS; `crime.serve_model: true` ise
-    # CatBoost tahmin modeli servis edilir (yüklenemezse indekse düşülür).
+
+    # Suç katmanı: varsayılan İNDEKS; `crime.serve_model: true` ise model.
     crime = None
     if cfg.crime is not None:
         if cfg.crime.serve_model:
@@ -146,24 +168,45 @@ async def lifespan(app: FastAPI):
             try:
                 crime = CrimeModelService.load(cfg, svc.segments)
             except Exception:  # noqa: BLE001
-                logger.exception("Suç modeli servisi yüklenemedi; indekse düşülüyor.")
+                logger.exception("[%s] suç modeli yüklenemedi; indekse düşülüyor.", slug)
         if crime is None:
             crime = CrimeIndex.load(cfg)
-    # KSI (şiddet-ağırlıklı) öncelik modeli (opsiyonel).
+
     from roadrisk.models.ksi import KsiService
 
-    ksi = KsiService.load(svc, cfg)
+    ksi = KsiService.load(svc, cfg, models_dir=models_dir)
 
-    _state.update(
-        cfg=cfg, svc=svc, graph=graph, segments=segments, centroids=centroids,
-        weather=wx_hourly, stgnn=stgnn, crime=crime, ksi=ksi, geom=geom_cache,
-    )
     logger.info(
-        "Servis hazır: %d segment. STGNN: %s, suç katmanı: %s",
-        len(segments), stgnn is not None, crime is not None,
+        "[%s] hazır: %d segment. STGNN=%s, suç=%s, KSI=%s",
+        slug, len(segments), stgnn is not None, crime is not None, ksi is not None,
     )
+    return RegionState(
+        slug=slug, cfg=cfg, svc=svc, graph=graph, segments=segments,
+        centroids=centroids, weather=wx_hourly, geom=geom_cache,
+        stgnn=stgnn, crime=crime, ksi=ksi,
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _primary
+    logging.basicConfig(level=logging.INFO)
+    slugs = [
+        s.strip()
+        for s in os.environ.get("ROADRISK_REGIONS", "san_francisco").split(",")
+        if s.strip()
+    ]
+    _primary = slugs[0]
+    for slug in slugs:
+        try:
+            _regions[slug] = _load_region(slug)
+        except Exception:  # noqa: BLE001
+            logger.exception("Bölge yüklenemedi, atlanıyor: %s", slug)
+    if _primary not in _regions:
+        raise RuntimeError(f"Birincil bölge yüklenemedi: {_primary}")
+    logger.info("Servis hazır: %d bölge (%s).", len(_regions), ", ".join(_regions))
     yield
-    _state.clear()
+    _regions.clear()
 
 
 # orjson: 27k feature'lık GeoJSON serileştirmesi standart json'dan ~5× hızlı.
@@ -176,31 +219,63 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
-# 7.8 MB'lık tüm-şehir GeoJSON yanıtı gzip ile ~0.86 MB'a iner (9×).
+# 7.8 MB'lık tüm-şehir GeoJSON yanıtı gzip ile ~0.6 MB'a iner.
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 @app.get("/health", response_model=schemas.HealthResponse)
-def health() -> schemas.HealthResponse:
-    cfg = _state["cfg"]
+def health(region: str | None = Query(None)) -> schemas.HealthResponse:
+    r = _r(region)
     return schemas.HealthResponse(
-        region=cfg.region_name,
-        n_segments=len(_state["segments"]),
-        date_start=str(cfg.date_start),
-        date_end=str(cfg.date_end),
-        crime_layer=_state.get("crime") is not None,
+        region=r.cfg.region_name,
+        n_segments=len(r.segments),
+        date_start=str(r.cfg.date_start),
+        date_end=str(r.cfg.date_end),
+        crime_layer=r.crime is not None,
+        regions_loaded=sorted(_regions),
     )
 
 
+@app.get("/regions", response_model=schemas.RegionsResponse)
+def regions() -> schemas.RegionsResponse:
+    """Yüklü bölgeler (arayüz bölge seçici için): merkez/bbox/yetenekler."""
+    out = []
+    for slug, r in _regions.items():
+        models = ["catboost"]
+        if r.stgnn is not None:
+            models.append("stgnn")
+        lat, lon = r.cfg.bbox.centroid
+        out.append(
+            schemas.RegionInfo(
+                key=slug,
+                name=r.cfg.region_name,
+                primary=slug == _primary,
+                n_segments=len(r.segments),
+                center={"lat": lat, "lng": lon},
+                bbox={
+                    "north": r.cfg.bbox.north, "south": r.cfg.bbox.south,
+                    "east": r.cfg.bbox.east, "west": r.cfg.bbox.west,
+                },
+                date_start=str(r.cfg.date_start),
+                date_end=str(r.cfg.date_end),
+                models=models,
+                crime_layer=r.crime is not None,
+                ksi=r.ksi is not None,
+            )
+        )
+    out.sort(key=lambda x: not x.primary)
+    return schemas.RegionsResponse(primary=_primary, regions=out)
+
+
 @app.get("/models")
-def models() -> dict:
+def models(region: str | None = Query(None)) -> dict:
     """Kullanılabilir modeller ve kapsamları (arayüz model seçici için)."""
+    r = _r(region)
     out = [{"key": "catboost", "label": "CatBoost — saatlik, tüm ağ", "scope": "all"}]
-    stgnn = _state.get("stgnn")
-    if stgnn is not None:
-        full = getattr(stgnn, "scope", "district") == "full"
+    if r.stgnn is not None:
+        full = getattr(r.stgnn, "scope", "district") == "full"
         out.append(
             {
                 "key": "stgnn",
@@ -218,26 +293,26 @@ def segments(
     bbox: str | None = Query(None, description="west,south,east,north"),
     model: str = Query("catboost", pattern="^(catboost|stgnn)$"),
     include: str | None = Query(None, description="virgüllü ek katmanlar: crime"),
+    region: str | None = Query(None),
 ) -> dict:
-    """Verilen bbox, zaman ve model için risk skorlu segment GeoJSON'u döner.
+    """Verilen bölge/bbox/zaman/model için risk skorlu segment GeoJSON'u.
 
-    `include=crime` → her segment özelliğine `crime_risk` (tarihsel indeks,
-    0-100) eklenir; bkz. /crime/meta yöntem beyanı. Yanıttaki `mode` alanı
-    `replay` (geçmiş) | `forecast` (48s tahmin havası) ayrımını taşır.
+    `include=crime` → `crime_risk` (bkz. /crime/meta); `mode` alanı replay |
+    forecast ayrımını taşır.
     """
     import numpy as np
 
-    ts, mode = _resolve_time(t)
+    r = _r(region)
+    ts, mode = _resolve_time(t, r)
     _cache_headers(response, mode)
     if model == "stgnn":
-        stgnn = _state.get("stgnn")
-        if stgnn is None:
-            raise HTTPException(404, "STGNN servisi mevcut değil.")
-        scored = stgnn.score(ts)
+        if r.stgnn is None:
+            raise HTTPException(404, "STGNN servisi bu bölgede mevcut değil.")
+        scored = r.stgnn.score(ts)
     else:
-        scored = _scored(ts)
+        scored = _scored(r, ts)
 
-    g = _state["geom"]
+    g = r.geom
     mask = np.ones(len(g["ids"]), dtype=bool)
     if bbox:
         try:
@@ -248,7 +323,6 @@ def segments(
 
     wants = set(include.split(",")) if include else set()
     has_interval = "interval" in wants and "risk_lo" in scored.columns
-    # Skor sözlükleri (saatlik önbellekten; STGNN yalnız ilçe kapsamını döner).
     risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
     prob_map = dict(zip(scored["segment_id"], scored["prob"], strict=True))
     if has_interval:
@@ -256,17 +330,16 @@ def segments(
         hi_map = dict(zip(scored["segment_id"], scored["risk_hi"], strict=True))
     cmap: dict | None = None
     if "crime" in wants:
-        crime = _state.get("crime")
-        if crime is None:
-            raise HTTPException(404, "Suç katmanı mevcut değil (make data).")
-        cmap = crime.risk_by_segment(ts)
+        if r.crime is None:
+            raise HTTPException(404, "Suç katmanı bu bölgede mevcut değil.")
+        cmap = r.crime.risk_by_segment(ts)
 
     features = []
     idx = np.nonzero(mask)[0]
     for i in idx:
         sid = g["ids"][i]
         risk = risk_map.get(sid)
-        if risk is None:  # model kapsamı dışında (örn. STGNN ilçe dışı)
+        if risk is None:  # model kapsamı dışında
             continue
         props = {
             "segment_id": sid,
@@ -291,44 +364,50 @@ def segments(
         "t": ts.isoformat(),
         "mode": mode,
         "model": model,
+        "region": r.slug,
         "count": len(features),
         "geojson": {"type": "FeatureCollection", "features": features},
     }
 
 
 @app.get("/crime/meta")
-def crime_meta() -> dict:
-    """Suç katmanının yöntem beyanı (dürüstlük: tarihsel indeks, model değil)."""
-    crime = _state.get("crime")
-    if crime is None:
-        raise HTTPException(404, "Suç katmanı mevcut değil.")
-    return crime.meta()
+def crime_meta(region: str | None = Query(None)) -> dict:
+    """Suç katmanının yöntem beyanı (indeks veya model — dürüstlük)."""
+    r = _r(region)
+    if r.crime is None:
+        raise HTTPException(404, "Suç katmanı bu bölgede mevcut değil.")
+    return r.crime.meta()
 
 
-def _weather_at(ts: pd.Timestamp, mode: str = "replay") -> dict:
-    wx = _state["weather"]
+def _weather_at(r: RegionState, ts: pd.Timestamp, mode: str = "replay") -> dict:
+    wx = r.weather
     row = wx[wx["time_utc"] == ts]
     if row.empty and mode == "forecast":
         try:
-            fc = weather_mod.fetch_forecast(_state["cfg"])
+            fc = weather_mod.fetch_forecast(r.cfg)
             row = fc[fc["time_utc"] == ts]
         except Exception:  # noqa: BLE001 - ağ hatasında boş dön (uydurma yok)
             logger.exception("Forecast havası alınamadı.")
     if row.empty:
         return {}
-    r = row.iloc[0]
+    rr = row.iloc[0]
     return {
-        c: (None if pd.isna(r.get(c)) else float(r.get(c)))
+        c: (None if pd.isna(rr.get(c)) else float(rr.get(c)))
         for c in ["precipitation", "temperature_2m", "wind_speed_10m", "weather_code"]
     }
 
 
 @app.get("/weather", response_model=schemas.WeatherResponse)
-def weather(response: Response, t: datetime = Query(...)) -> schemas.WeatherResponse:
-    ts, mode = _resolve_time(t)
+def weather(
+    response: Response,
+    t: datetime = Query(...),
+    region: str | None = Query(None),
+) -> schemas.WeatherResponse:
+    r = _r(region)
+    ts, mode = _resolve_time(t, r)
     _cache_headers(response, mode)
     return schemas.WeatherResponse(
-        t=ts.to_pydatetime(), mode=mode, **_weather_at(ts, mode)
+        t=ts.to_pydatetime(), mode=mode, **_weather_at(r, ts, mode)
     )
 
 
@@ -338,11 +417,13 @@ def risk(
     segment_id: str,
     t: datetime = Query(...),
     detail: bool = Query(False),
+    region: str | None = Query(None),
 ) -> dict:
     """Tek segment-zaman için risk skoru + SHAP açıklaması (+ opsiyonel detay)."""
-    ts, mode = _resolve_time(t)
+    r = _r(region)
+    ts, mode = _resolve_time(t, r)
     _cache_headers(response, mode)
-    svc = _state["svc"]
+    svc = r.svc
     if segment_id not in set(svc.segments["segment_id"]):
         raise HTTPException(404, f"Segment bulunamadı: {segment_id}")
     top_k = 6 if detail else 3
@@ -359,9 +440,8 @@ def risk(
     if svc.bands is not None:
         lo, hi = svc.bands.interval(pd.Series([exp["risk_score"]]).to_numpy())
         resp["interval"] = [int(lo[0]), int(hi[0])]
-    crime = _state.get("crime")
-    if crime is not None:
-        resp["crime_risk"] = crime.risk(segment_id, ts)
+    if r.crime is not None:
+        resp["crime_risk"] = r.crime.risk(segment_id, ts)
     # Kural tabanlı önlem önerileri (source=rule_based etiketli — model çıktısı değil).
     from roadrisk.product import interventions as interventions_mod
 
@@ -377,7 +457,7 @@ def risk(
                 "junction_degree": _num(frame.get("junction_degree")),
                 "sinuosity": _num(frame.get("sinuosity")),
             },
-            "weather": _weather_at(ts),
+            "weather": _weather_at(r, ts),
             "history": {
                 "hist_crash_count": _num(frame.get("hist_crash_count")),
                 "hist_crash_30d": _num(frame.get("hist_crash_30d")),
@@ -402,13 +482,21 @@ def _num(v) -> float | int | str | None:  # noqa: ANN001
 
 
 @app.get("/risk/{segment_id}/timeline")
-def timeline(segment_id: str, date: str = Query(..., description="YYYY-MM-DD")) -> dict:
+def timeline(
+    segment_id: str,
+    date: str = Query(..., description="YYYY-MM-DD"),
+    region: str | None = Query(None),
+) -> dict:
     """Bir günün 24 saati için segment riski (sparkline)."""
-    svc = _state["svc"]
+    r = _r(region)
+    svc = r.svc
     if segment_id not in set(svc.segments["segment_id"]):
         raise HTTPException(404, f"Segment bulunamadı: {segment_id}")
     base = pd.Timestamp(date + "T00:00:00", tz="UTC")
-    stamps = [_clamp_time((base + pd.Timedelta(hours=h)).to_pydatetime()) for h in range(24)]
+    stamps = [
+        _resolve_time((base + pd.Timedelta(hours=h)).to_pydatetime(), r)[0]
+        for h in range(24)
+    ]
     risks = svc.score_timeline(segment_id, stamps)
     points = [{"hour": h, "risk_score": risks[h]} for h in range(24)]
     return {"segment_id": segment_id, "date": date, "points": points}
@@ -419,144 +507,152 @@ def hotspots(
     t: datetime = Query(...),
     n: int = Query(20, ge=1, le=100),
     bbox: str | None = Query(None),
+    region: str | None = Query(None),
 ) -> dict:
     """t anındaki en riskli N segment (CatBoost)."""
-    ts, _mode = _resolve_time(t)
-    scored = _scored(ts)
-    df = scored
+    r = _r(region)
+    ts, _mode = _resolve_time(t, r)
+    df = _scored(r, ts)
+    cen = r.centroids
     if bbox:
         w, s, e, n_ = (float(v) for v in bbox.split(","))
-        cen = _state["centroids"]
         mask = df["segment_id"].map(
             lambda sid: (lambda p: p and s <= p[0] <= n_ and w <= p[1] <= e)(cen.get(sid))
         )
         df = df[mask]
     top = df.nlargest(n, "risk_score")
-    cen = _state["centroids"]
     items = [
-        {"segment_id": r.segment_id, "risk_score": int(r.risk_score),
-         "lat": cen[r.segment_id][0], "lng": cen[r.segment_id][1]}
-        for r in top.itertuples()
-        if r.segment_id in cen
+        {"segment_id": row.segment_id, "risk_score": int(row.risk_score),
+         "lat": cen[row.segment_id][0], "lng": cen[row.segment_id][1]}
+        for row in top.itertuples()
+        if row.segment_id in cen
     ]
     return {"t": ts.isoformat(), "hotspots": items}
-
-
-_PRIORITY_CACHE: OrderedDict[str, dict] = OrderedDict()
 
 
 @app.get("/priority")
 def priority_endpoint(
     t: datetime = Query(...),
     n: int = Query(20, ge=1, le=100),
+    region: str | None = Query(None),
 ) -> dict:
     """Belediye Top-N öncelik listesi (KSI-ağırlıklı + emerging + önlemler).
 
-    Önlemler kural tabanlıdır ve `source: "rule_based"` etiketi taşır
-    (model çıktısı DEĞİL — UI aynı etiketi gösterir).
+    Önlemler kural tabanlıdır (`source: "rule_based"` — model çıktısı DEĞİL).
     """
     from roadrisk.product import priority as priority_mod
 
-    ts, mode = _resolve_time(t)
+    r = _r(region)
+    ts, mode = _resolve_time(t, r)
     key = f"{ts.isoformat()}|{n}"
-    if key in _PRIORITY_CACHE:
-        _PRIORITY_CACHE.move_to_end(key)
-        return _PRIORITY_CACHE[key]
+    cache = r.priority_cache
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
     payload = priority_mod.top_priorities(
-        _state["svc"], _state.get("ksi"), ts, n=n, centroids=_state["centroids"]
+        r.svc, r.ksi, ts, n=n, centroids=r.centroids
     )
     payload["mode"] = mode
-    _PRIORITY_CACHE[key] = payload
-    if len(_PRIORITY_CACHE) > 16:
-        _PRIORITY_CACHE.popitem(last=False)
+    cache[key] = payload
+    if len(cache) > 16:
+        cache.popitem(last=False)
     return payload
 
 
+def _region_reports_dir(r: RegionState):
+    """Bölgenin rapor dizini: birincil → reports/, diğer → reports/<slug>/."""
+    from roadrisk.product.report import REPORTS_DIR
+
+    return REPORTS_DIR if r.slug == _primary else REPORTS_DIR / r.slug
+
+
 @app.get("/report/weekly")
-def weekly_report():  # noqa: ANN201 - FileResponse (lazy import)
+def weekly_report(region: str | None = Query(None)):  # noqa: ANN201 - FileResponse
     """En son üretilmiş haftalık brifing HTML'ini döner (make report)."""
     from fastapi.responses import FileResponse
 
-    from roadrisk.product.report import REPORTS_DIR
-
-    files = sorted(REPORTS_DIR.glob("briefing_*.html"))
+    r = _r(region)
+    d = _region_reports_dir(r)
+    files = sorted(d.glob("briefing_*.html")) if d.exists() else []
     if not files:
-        raise HTTPException(404, "Brifing yok — önce `make report`.")
+        raise HTTPException(
+            404, f"{r.cfg.region_name} için brifing yok — "
+            f"`ROADRISK_REGION={r.slug} make report`."
+        )
     return FileResponse(files[-1], media_type="text/html")
 
 
 @app.get("/backtest/summary")
-def backtest_summary() -> dict:
+def backtest_summary(region: str | None = Query(None)) -> dict:
     """Backtest sonuçları (model vs klasik hotspot). Yoksa 404 + yönerge."""
-    from roadrisk.product.report import REPORTS_DIR
-
-    path = REPORTS_DIR / "backtest.json"
+    r = _r(region)
+    path = _region_reports_dir(r) / "backtest.json"
     if not path.exists():
-        raise HTTPException(404, "Backtest raporu yok — önce `make backtest`.")
+        raise HTTPException(
+            404, f"{r.cfg.region_name} için backtest raporu yok — "
+            f"`ROADRISK_REGION={r.slug} make backtest`."
+        )
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 @app.post("/route", response_model=schemas.RouteResponse)
-def route(req: schemas.RouteRequest) -> schemas.RouteResponse:
-    """En hızlı + en güvenli (+ persona verilirse USD-maliyetli önerilen) rota.
-
-    `persona` (standard | high_value | hazmat) verilirse yanıt ek olarak
-    `recommended` rotası ve `summary.cost_comparison` ($ kıyası) içerir.
-    """
+def route(
+    req: schemas.RouteRequest, region: str | None = Query(None)
+) -> schemas.RouteResponse:
+    """En hızlı + en güvenli (+ persona verilirse USD-maliyetli önerilen) rota."""
     from roadrisk.routing import cost_model
 
-    ts, mode = _resolve_time(req.t)
+    r = _r(region)
+    ts, mode = _resolve_time(req.t, r)
     persona = None
     if req.persona is not None:
         try:
-            persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+            persona = cost_model.resolve_persona(r.cfg, req.persona)
         except KeyError as err:
             raise HTTPException(422, str(err)) from err
-    scored = _scored(ts)  # saat önbelleği rota için de kullanılır
+    scored = _scored(r, ts)
     risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
     result = safe_route.compute_routes(
-        _state["svc"], _state["graph"],
+        r.svc, r.graph,
         origin=(req.origin.lat, req.origin.lng),
         dest=(req.dest.lat, req.dest.lng),
         t=ts, lam=req.lam,
-        crime=_state.get("crime"), persona=persona, risk_map=risk_map,
+        crime=r.crime, persona=persona, risk_map=risk_map,
     )
     if result is None:
         raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
-    # En riskli segmentler: persona varsa önerilen rotadan, yoksa güvenliden.
     ref_leg = result.get("recommended") or result["safest"]
     segs = ref_leg.get("segments", [])
-    result["top_risky"] = sorted(
-        segs, key=lambda s: s["risk_score"], reverse=True
-    )[:5]
+    result["top_risky"] = sorted(segs, key=lambda s: s["risk_score"], reverse=True)[:5]
     result["mode"] = mode
     return schemas.RouteResponse(**result)
 
 
 @app.post("/route/alternatives", response_model=schemas.AlternativesResponse)
-def route_alternatives(req: schemas.RouteRequest) -> schemas.AlternativesResponse:
+def route_alternatives(
+    req: schemas.RouteRequest, region: str | None = Query(None)
+) -> schemas.AlternativesResponse:
     """Pareto rota alternatifleri: operasyon($) vs güvenlik($) cephesi.
 
-    `persona` ZORUNLUDUR. Ağırlıklı-toplam taraması (α ∈ 0.25..4) — cephenin
-    dışbükey kısmı; yanıt `method` alanıyla bunu beyan eder.
+    `persona` ZORUNLUDUR; `method: weighted_sum_scan` (dışbükey cephe) beyanı.
     """
     from roadrisk.routing import cost_model
 
+    r = _r(region)
     if req.persona is None:
         raise HTTPException(422, "Alternatifler için persona zorunludur.")
     try:
-        persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+        persona = cost_model.resolve_persona(r.cfg, req.persona)
     except KeyError as err:
         raise HTTPException(422, str(err)) from err
-    ts, mode = _resolve_time(req.t)
-    scored = _scored(ts)
+    ts, mode = _resolve_time(req.t, r)
+    scored = _scored(r, ts)
     risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
     result = safe_route.pareto_routes(
-        _state["svc"], _state["graph"],
+        r.svc, r.graph,
         origin=(req.origin.lat, req.origin.lng),
         dest=(req.dest.lat, req.dest.lng),
-        t=ts, persona=persona,
-        crime=_state.get("crime"), risk_map=risk_map,
+        t=ts, persona=persona, crime=r.crime, risk_map=risk_map,
     )
     if result is None:
         raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")
@@ -565,33 +661,32 @@ def route_alternatives(req: schemas.RouteRequest) -> schemas.AlternativesRespons
 
 
 @app.post("/route/departure_scan", response_model=schemas.DepartureScanResponse)
-def departure_scan(req: schemas.DepartureScanRequest) -> schemas.DepartureScanResponse:
-    """Kalkış saati taraması: pencere içindeki her adımda rota metrikleri.
-
-    En iyi kalkış: persona verilmişse önerilen rotanın toplam USD maliyeti,
-    verilmemişse en güvenli rotanın risk maruziyeti minimize edilir.
-    """
+def departure_scan(
+    req: schemas.DepartureScanRequest, region: str | None = Query(None)
+) -> schemas.DepartureScanResponse:
+    """Kalkış saati taraması: pencere içindeki her adımda rota metrikleri."""
     from roadrisk.routing import cost_model
 
+    r = _r(region)
     persona = None
     if req.persona is not None:
         try:
-            persona = cost_model.resolve_persona(_state["cfg"], req.persona)
+            persona = cost_model.resolve_persona(r.cfg, req.persona)
         except KeyError as err:
             raise HTTPException(422, str(err)) from err
 
     points: list[schemas.DeparturePoint] = []
     for h in range(0, req.window_h + 1, req.step_h):
         t_raw = pd.Timestamp(req.start_t) + pd.Timedelta(hours=h)
-        ts, mode = _resolve_time(t_raw.to_pydatetime())
-        scored = _scored(ts)
+        ts, mode = _resolve_time(t_raw.to_pydatetime(), r)
+        scored = _scored(r, ts)
         risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
         result = safe_route.compute_routes(
-            _state["svc"], _state["graph"],
+            r.svc, r.graph,
             origin=(req.origin.lat, req.origin.lng),
             dest=(req.dest.lat, req.dest.lng),
             t=ts, lam=req.lam,
-            crime=_state.get("crime"), persona=persona, risk_map=risk_map,
+            crime=r.crime, persona=persona, risk_map=risk_map,
         )
         if result is None:
             raise HTTPException(422, "Bu nokta çifti için rota bulunamadı.")

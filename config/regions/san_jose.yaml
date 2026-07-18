@@ -1,0 +1,25 @@
+# San Jose — merkez bölge. KAZA RİSKİ bölgesi olarak tam çalışır (CCRS
+# statewide koordinatlı). Suç katmanı DÜRÜSTÇE KAPALI: SJPD açık verisi
+# ("Police Calls for Service") nokta koordinatı YAYINLAMAZ (yalnız adres-blok,
+# örn. "[0]-[100] ARCHER ST"); toplu geokodlama ayrı ve hataya açık bir iştir —
+# uydurma koordinat üretmiyoruz. (Portal coğrafi engellidir; VPN ile doğrulandı.)
+# Kullanım:
+#   mkdir -p data/san_jose/raw && ln -sfn ../../raw/crashes data/san_jose/raw/crashes
+#   ROADRISK_REGION=san_jose ROADRISK_MODELS_DIR=models/san_jose \
+#     make data features train
+region_name: "San Jose (Merkez), California"
+place: null
+bbox:
+  north: 37.380
+  south: 37.280
+  east: -121.820
+  west: -121.940
+
+models_dir: "models/san_jose"
+
+paths:
+  raw: "data/san_jose/raw"
+  interim: "data/san_jose/interim"
+  processed: "data/san_jose/processed"
+
+crime: null

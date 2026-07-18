@@ -12,6 +12,8 @@ const AY = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Ek
 
 const state = {
   mode: "city",                       // city | fleet
+  region: null,                       // null = birincil bölge; yoksa slug
+  regions: [],                        // /regions yanıtı (app.js doldurur)
   timeMode: "replay",                 // replay | forecast
   replay: { startMs: null, hours: 0, idx: 0 },
   forecast: { startMs: null, hours: 49, idx: 0 },
@@ -81,13 +83,19 @@ function toast(msg) {
   t.textContent = msg; t.classList.add("show");
   clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("show"), 2400);
 }
+function withRegion(url) {
+  // Tüm API çağrılarını tek noktadan bölgeler: birincil bölgede param eklenmez
+  // (geri uyumlu URL'ler + tarayıcı önbelleği bölge başına ayrışır).
+  if (!state.region) return url;
+  return url + (url.includes("?") ? "&" : "?") + "region=" + encodeURIComponent(state.region);
+}
 async function jget(url) {
-  const r = await fetch(url);
+  const r = await fetch(withRegion(url));
   if (!r.ok) throw new Error(String(r.status));
   return r.json();
 }
 async function jpost(url, body) {
-  const r = await fetch(url, { method: "POST",
+  const r = await fetch(withRegion(url), { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(String(r.status));
   return r.json();
@@ -407,8 +415,8 @@ function prefetchNext() {
   const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
     .map(v => v.toFixed(5)).join(",");
   const inc = "interval" + (state.crime ? ",crime" : "");
-  fetch(`${API}/segments?t=${encodeURIComponent(isoAt(nextIdx))}&bbox=${bbox}` +
-        `&model=${state.model}&include=${inc}`).catch(() => {});
+  fetch(withRegion(`${API}/segments?t=${encodeURIComponent(isoAt(nextIdx))}&bbox=${bbox}` +
+        `&model=${state.model}&include=${inc}`)).catch(() => {});
 }
 function tick() {
   const t = tw();
@@ -489,9 +497,21 @@ map.on("moveend", () => {
 });
 
 /* Dışa açılan çekirdek (city/fleet/app modülleri kullanır). */
+/* Bölge değişiminde durum temizliği (app.js setRegion çağırır). */
+function resetForRegion() {
+  state.selectedSid = null;
+  clearFocus();
+  _lastFetch = { bbox: null, key: null };
+  state.fetchToken++;
+  const card = document.getElementById("segCard");
+  const hint = document.getElementById("segHint");
+  if (card) card.hidden = true;
+  if (hint) hint.hidden = false;
+}
+
 window.RR = {
   API, state, bus, map, el, riskColor, crimeColor,
-  isoNow, dateNow, isoAt, tw, toast, jget, jpost,
+  isoNow, dateNow, isoAt, tw, toast, jget, jpost, withRegion,
   refreshSegments, refreshWeather, selectSegment, focusSegment, clearFocus,
-  paintTime, onTimeChanged, slider,
+  resetForRegion, paintTime, onTimeChanged, slider,
 };

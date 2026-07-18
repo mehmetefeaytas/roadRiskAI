@@ -38,13 +38,15 @@ class STGNNService:
     scope: str = "district"     # "district" | "full" (checkpoint'ten)
 
     @classmethod
-    def load(cls, cfg: Config | None = None) -> STGNNService | None:
+    def load(
+        cls, cfg: Config | None = None, models_dir: Path | None = None
+    ) -> STGNNService | None:
         """Checkpoint'ten servisi kurar. Checkpoint yoksa None döner."""
         import torch
         from scipy.stats import rankdata
 
         cfg = cfg or get_config()
-        ckpt_path = REPO_ROOT / "models" / stgnn_mod.WEIGHTS_FILE
+        ckpt_path = (models_dir or REPO_ROOT / "models") / stgnn_mod.WEIGHTS_FILE
         if not ckpt_path.exists():
             logger.warning("STGNN checkpoint yok (%s); STGNN servisi kapalı.", ckpt_path)
             return None

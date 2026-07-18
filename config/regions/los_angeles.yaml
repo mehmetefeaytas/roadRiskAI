@@ -12,6 +12,8 @@ bbox:
   west: -118.290
 
 # Veri yolları SF verisinden ayrılır (SF önbelleği bozulmaz).
+models_dir: "models/la"
+
 paths:
   raw: "data/la/raw"
   interim: "data/la/interim"

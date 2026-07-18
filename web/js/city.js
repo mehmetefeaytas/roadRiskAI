@@ -66,7 +66,7 @@
   }
 
   document.getElementById("briefBtn").addEventListener("click", () => {
-    window.open(`${API}/report/weekly`, "_blank");
+    window.open(window.RR.withRegion(`${API}/report/weekly`), "_blank");
   });
 
   /* --- Müdahale kartları (segment kartının altına) --- */

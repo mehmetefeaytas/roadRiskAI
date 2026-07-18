@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -42,14 +43,20 @@ class RiskService:
     adj: tuple | None = None     # (csr_matrix, idx) — komşu matvec önbelleği
 
     @classmethod
-    def load(cls, cfg: Config | None = None) -> RiskService:
-        """Model + kalibratör + segment/kaza/POI/exposure tablolarını yükler."""
+    def load(
+        cls, cfg: Config | None = None, models_dir: Path | None = None
+    ) -> RiskService:
+        """Model + kalibratör + segment/kaza/POI/exposure tablolarını yükler.
+
+        `models_dir`: bölge-başına artifact dizini (çoklu-bölge API);
+        verilmezse `baseline.MODELS_DIR` (geri uyumlu).
+        """
         from roadrisk.data.exposure import load_exposure
         from roadrisk.features.poi import load_poi
         from roadrisk.models.uncertainty import UncertaintyBands
 
         cfg = cfg or get_config()
-        model, calibrator, meta = baseline.load_trained()
+        model, calibrator, meta = baseline.load_trained(models_dir)
         segments = _load_segments(cfg)
         matched = _load_matched(cfg)
         # POI/exposure: yalnız model bunları kullanıyorsa yükle (eski
@@ -57,7 +64,7 @@ class RiskService:
         feats = set(meta["features"])
         poi = load_poi(cfg) if "dist_school_m" in feats else None
         exposure = load_exposure(cfg) if "est_hourly_volume" in feats else None
-        unc_path = baseline.MODELS_DIR / baseline.UNCERTAINTY_FILE
+        unc_path = (models_dir or baseline.MODELS_DIR) / baseline.UNCERTAINTY_FILE
         bands = UncertaintyBands.from_json(unc_path) if unc_path.exists() else None
         # Komşuluk CSR'ı bir kez kurulur (her score_all çağrısında değil).
         from roadrisk.features.adjacency import adjacency_csr

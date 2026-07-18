@@ -65,11 +65,62 @@ def _fetch_page(url: str, params: dict) -> list[dict]:
     return resp.json()
 
 
-def download_crime(cfg: Config) -> list[Path]:
-    """Tarih aralığındaki SFPD olaylarını sayfalı indirir ve JSON'a yazar.
+#: ArcGIS sayfa boyutu (FeatureServer maxRecordCount tipik 1000-2000).
+ARCGIS_PAGE_SIZE = 2000
 
-    Sayfa dosyası zaten mevcutsa yeniden indirilmez (önbellek). Son sayfa
-    `PAGE_SIZE`'dan kısa gelince durur.
+
+def _download_arcgis(cfg: Config, raw_dir: Path) -> list[Path]:
+    """ArcGIS FeatureServer katmanlarını sayfalı indirir (Sacramento vb.).
+
+    Her katman `resultOffset` ile gezilir; GeoJSON feature'ları düz satırlara
+    açılır (properties + `_arcgis_lat`/`_arcgis_lon`) — böylece `clean_crime`
+    aynı `field_map` mekanizmasıyla çalışır. Tarih filtresi istemci tarafında
+    (`clean_crime`) uygulanır; katmanlar zaten yıllıktır.
+    """
+    paths: list[Path] = []
+    for li, layer_url in enumerate(cfg.crime.arcgis_urls):
+        offset = 0
+        page = 0
+        while True:
+            dest = raw_dir / f"arcgis_{li:02d}_page_{page:03d}.json"
+            if dest.exists():
+                rows = json.loads(dest.read_text())
+            else:
+                params = {
+                    "where": "1=1",
+                    "outFields": "*",
+                    "f": "geojson",
+                    "resultOffset": offset,
+                    "resultRecordCount": ARCGIS_PAGE_SIZE,
+                }
+                resp = requests.get(
+                    f"{layer_url}/query", params=params,
+                    headers=_HTTP_HEADERS, timeout=(30, 300),
+                )
+                resp.raise_for_status()
+                feats = resp.json().get("features", [])
+                rows = []
+                for f in feats:
+                    props = dict(f.get("properties") or {})
+                    geom = f.get("geometry") or {}
+                    coords = geom.get("coordinates") or [None, None]
+                    props["_arcgis_lon"], props["_arcgis_lat"] = coords[0], coords[1]
+                    rows.append(props)
+                dest.write_text(json.dumps(rows))
+                logger.info("ArcGIS indirildi: %s (%d satır)", dest.name, len(rows))
+            paths.append(dest)
+            if len(rows) < ARCGIS_PAGE_SIZE:
+                break
+            offset += ARCGIS_PAGE_SIZE
+            page += 1
+    return paths
+
+
+def download_crime(cfg: Config) -> list[Path]:
+    """Tarih aralığındaki suç olaylarını sayfalı indirir ve JSON'a yazar.
+
+    Sağlayıcı: `crime.arcgis_urls` doluysa ArcGIS FeatureServer, aksi halde
+    Socrata. Sayfa dosyası zaten mevcutsa yeniden indirilmez (önbellek).
 
     Returns:
         İndirilen/mevcut JSON sayfa dosyalarının listesi (sayfa sırasına göre).
@@ -80,6 +131,9 @@ def download_crime(cfg: Config) -> list[Path]:
 
     raw_dir = cfg.paths.resolved("raw") / CRIME_RAW_SUBDIR
     raw_dir.mkdir(parents=True, exist_ok=True)
+
+    if cfg.crime.arcgis_urls:
+        return _download_arcgis(cfg, raw_dir)
 
     tfield = _time_field(cfg)
     where = (
@@ -132,7 +186,9 @@ def load_crime(cfg: Config, *, use_cache: bool = True) -> gpd.GeoDataFrame:
         return gpd.read_parquet(parquet_path)
 
     raw_dir = cfg.paths.resolved("raw") / CRIME_RAW_SUBDIR
-    pages = sorted(raw_dir.glob("page_*.json"))
+    # Socrata sayfaları `page_*.json`, ArcGIS sayfaları `arcgis_NN_page_*.json`
+    # adlıdır; `*page_*.json` her ikisini de yakalar.
+    pages = sorted(raw_dir.glob("*page_*.json"))
     if not pages:
         raise FileNotFoundError(
             f"Ham suç verisi yok: {raw_dir}. Önce `python -m roadrisk.data.crime`."
