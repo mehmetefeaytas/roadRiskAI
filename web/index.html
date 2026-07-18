@@ -317,6 +317,9 @@
     <div class="card wx" id="wxBadge" title="Seçili anın hava koşulları">
       <span class="ico">🌡️</span><span>—</span>
     </div>
+    <div class="badge" id="wxAlert" hidden
+         style="background:#FEF3C7;color:#92400E;border:1px solid #FCD34D"
+         title="Kural tabanlı hava eşiği uyarısı — tahmin modeli değildir"></div>
     <div class="card legend" id="legendRisk">
       <span class="label">Kaza riski</span><span class="ends">0</span>
       <span class="ramp"></span><span class="ends">100</span>
@@ -368,6 +371,10 @@
         <div class="spark" id="segSpark" hidden>
           <div class="cap">24 saatlik risk (yerel gün)</div>
           <svg viewBox="0 0 240 54" preserveAspectRatio="none" id="sparkSvg"></svg>
+        </div>
+        <div class="spark" id="segMonthly" hidden>
+          <div class="cap">Aylık risk trendi (ayın 15'i · 18:00)</div>
+          <svg viewBox="0 0 240 54" preserveAspectRatio="none" id="monthlySvg"></svg>
         </div>
         <div class="detail" id="segDetail"></div>
       </div>
@@ -585,10 +592,10 @@
   <!-- Yerel PMTiles basemap (opsiyonel; yüklenemezse raster zincirine düşülür) -->
   <script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=10"></script>
-  <script src="js/city.js?v=10"></script>
-  <script src="js/fleet.js?v=10"></script>
-  <script src="js/insurance.js?v=10"></script>
-  <script src="app.js?v=10"></script>
+  <script src="js/common.js?v=11"></script>
+  <script src="js/city.js?v=11"></script>
+  <script src="js/fleet.js?v=11"></script>
+  <script src="js/insurance.js?v=11"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

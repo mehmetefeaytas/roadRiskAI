@@ -18,11 +18,22 @@
   .honesty { background: #F8FAFC; border-left: 4px solid #4F46E5; padding: .8rem 1rem;
              font-size: .85rem; margin-top: 2rem; }
   .muted { color: #6B7280; font-size: .8rem; }
+  .printbtn { position: fixed; top: 1rem; right: 1rem; background: #4F46E5; color: #fff;
+              border: none; border-radius: 8px; padding: .5rem .9rem; font-size: .85rem;
+              font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+  /* Yazdır → PDF: düğmeyi gizle, kâğıda göre sayfalandır (weasyprint gerekmez). */
+  @media print {
+    .printbtn { display: none; }
+    body { margin: 0; max-width: none; font-size: 11pt; }
+    h2 { page-break-after: avoid; }
+    table, tr, .honesty { page-break-inside: avoid; }
+  }
 </style>
 </head>
 <body>
+<button class="printbtn" onclick="window.print()">🖨 PDF olarak kaydet</button>
 <h1>RoadRisk AI — Haftalık Güvenlik Brifingi</h1>
-<p class="muted">Bölge: San Francisco, California · Hafta başlangıcı: 2023-06-19 ·
+<p class="muted">Bölge: San Francisco ve Çevresi, California · Hafta başlangıcı: 2023-06-19 ·
 Referans zaman: 2023-06-22T01:00:00+00:00 · Sıralama: KSI (şiddet-ağırlıklı)</p>
 
 <h2>1. Öncelikli 20 segment</h2>
@@ -32,217 +43,209 @@ Referans zaman: 2023-06-22T01:00:00+00:00 · Sıralama: KSI (şiddet-ağırlıkl
   
   <tr>
     <td>1</td>
-    <td>258777278_6469349909_0</td>
-    <td>96</td>
-    <td>97 <span class="muted">[54–97]</span></td>
-    <td>6</td>
-    <td>%43.5 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65436921_3999887264_0</td>
+    <td>99</td>
+    <td>83 <span class="muted">[49–86]</span></td>
+    <td>1</td>
+    <td>%43.2 geçmişte 3 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>2</td>
-    <td>65284587_65286986_0</td>
-    <td>96</td>
-    <td>99 <span class="muted">[99–100]</span></td>
-    <td>15</td>
-    <td>%43.8 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>2844874647_65446062_0</td>
+    <td>99</td>
+    <td>92 <span class="muted">[92–99]</span></td>
+    <td>5</td>
+    <td>%42.9 geçmişte 8 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
   <tr>
     <td>3</td>
-    <td>65284677_10824617369_0</td>
-    <td>96</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>33</td>
-    <td>%42.2 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65394463_253091883_0</td>
+    <td>99</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>3</td>
+    <td>%43 motorway_link yol (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
   <tr>
     <td>4</td>
-    <td>314139502_65284015_0</td>
-    <td>95</td>
-    <td>99 <span class="muted">[99–100]</span></td>
-    <td>1</td>
-    <td>%40.8 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65437928_65449685_0</td>
+    <td>99</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>3</td>
+    <td>%40.1 geçmişte 3 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>5</td>
-    <td>65371816_386841811_0 <span class="badge emerging">yeni risk</span></td>
-    <td>95</td>
-    <td>90 <span class="muted">[54–90]</span></td>
-    <td>0</td>
-    <td>%42.3 motorway_link yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>636067505_65462891_0</td>
+    <td>99</td>
+    <td>74 <span class="muted">[49–86]</span></td>
+    <td>2</td>
+    <td>%43.8 geçmişte 2 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>6</td>
-    <td>4377020523_1792813400_0</td>
-    <td>95</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>10</td>
-    <td>%42.9 motorway yol (riski artırıyor)</td>
+    <td>260173193_314132955_0</td>
+    <td>99</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>1</td>
+    <td>%50 motorway_link yol (riski artırıyor)</td>
     <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
   </tr>
   
   <tr>
     <td>7</td>
-    <td>65286986_65284716_0</td>
-    <td>95</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>23</td>
-    <td>%43.4 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>6601492021_297167867_0</td>
+    <td>99</td>
+    <td>92 <span class="muted">[92–99]</span></td>
+    <td>7</td>
+    <td>%45.5 geçmişte 20 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>8</td>
-    <td>1659365989_65286004_0</td>
-    <td>95</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>55</td>
-    <td>%41.7 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>904990779_904989088_0</td>
+    <td>99</td>
+    <td>86 <span class="muted">[49–86]</span></td>
+    <td>7</td>
+    <td>%45.5 geçmişte 11 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>9</td>
-    <td>295222440_1970807574_0</td>
-    <td>94</td>
-    <td>99 <span class="muted">[99–100]</span></td>
-    <td>3</td>
-    <td>%43.6 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>297167852_297167845_0</td>
+    <td>99</td>
+    <td>92 <span class="muted">[92–99]</span></td>
+    <td>7</td>
+    <td>%45.6 geçmişte 16 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>10</td>
-    <td>65286844_65284587_0</td>
-    <td>94</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>15</td>
-    <td>%43.1 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>307624825_258280671_0</td>
+    <td>99</td>
+    <td>83 <span class="muted">[49–86]</span></td>
+    <td>1</td>
+    <td>%37.9 geçmişte 1 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>11</td>
-    <td>65317769_5019919799_0</td>
-    <td>94</td>
-    <td>84 <span class="muted">[54–84]</span></td>
-    <td>5</td>
-    <td>%38.3 komşu segment geçmiş kaza 4 (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65402649_65402647_0</td>
+    <td>99</td>
+    <td>92 <span class="muted">[92–99]</span></td>
+    <td>6</td>
+    <td>%46.6 geçmişte 13 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>12</td>
-    <td>9702068036_10874220535_0</td>
-    <td>93</td>
-    <td>83 <span class="muted">[54–83]</span></td>
-    <td>4</td>
-    <td>%38.6 komşu segment geçmiş kaza 2 (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
+    <td>259459402_259458631_0</td>
+    <td>99</td>
+    <td>98 <span class="muted">[92–99]</span></td>
+    <td>11</td>
+    <td>%40.3 motorway yol (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
   <tr>
     <td>13</td>
-    <td>258967694_65280488_0</td>
-    <td>93</td>
-    <td>61 <span class="muted">[54–64]</span></td>
-    <td>1</td>
-    <td>%38 geçmişte 1 kaza (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>880180517_65368232_0</td>
+    <td>99</td>
+    <td>83 <span class="muted">[49–86]</span></td>
+    <td>2</td>
+    <td>%43.2 geçmişte 3 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>14</td>
-    <td>259408341_65310244_0</td>
-    <td>93</td>
-    <td>97 <span class="muted">[54–97]</span></td>
-    <td>4</td>
-    <td>%40.5 motorway_link yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>1655404592_1655227080_0</td>
+    <td>98</td>
+    <td>86 <span class="muted">[49–86]</span></td>
+    <td>5</td>
+    <td>%45.3 geçmişte 7 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>15</td>
-    <td>2456072726_2443845209_0</td>
-    <td>93</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>11</td>
-    <td>%42.8 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>741751306_258906453_0</td>
+    <td>98</td>
+    <td>98 <span class="muted">[92–99]</span></td>
+    <td>8</td>
+    <td>%42.5 motorway yol (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
   <tr>
     <td>16</td>
-    <td>1674476329_741751306_0</td>
-    <td>92</td>
-    <td>97 <span class="muted">[54–97]</span></td>
-    <td>3</td>
-    <td>%43.5 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>259395677_767808208_0</td>
+    <td>98</td>
+    <td>98 <span class="muted">[92–99]</span></td>
+    <td>4</td>
+    <td>%45.2 motorway yol (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Geometri iyileştirmesi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
   </tr>
   
   <tr>
     <td>17</td>
-    <td>65371816_65371828_0</td>
-    <td>92</td>
-    <td>99 <span class="muted">[99–100]</span></td>
-    <td>5</td>
-    <td>%42.6 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65402595_1655404299_0</td>
+    <td>98</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>6</td>
+    <td>%46.8 geçmişte 17 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>18</td>
-    <td>6469349909_764912790_0</td>
-    <td>92</td>
-    <td>99 <span class="muted">[99–100]</span></td>
-    <td>10</td>
-    <td>%43.6 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>661943202_257901043_0</td>
+    <td>98</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>1</td>
+    <td>%48.7 motorway yol (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
   <tr>
     <td>19</td>
-    <td>259408341_65371661_0</td>
-    <td>91</td>
-    <td>97 <span class="muted">[54–97]</span></td>
+    <td>2263416631_906107915_0</td>
+    <td>98</td>
+    <td>83 <span class="muted">[49–86]</span></td>
     <td>2</td>
-    <td>%42.5 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>%45.7 geçmişte 4 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Okul bölgesi güvenliği</td>
   </tr>
   
   <tr>
     <td>20</td>
-    <td>612497394_65335612_0</td>
-    <td>91</td>
-    <td>100 <span class="muted">[99–100]</span></td>
-    <td>4</td>
-    <td>%43.3 motorway yol (riski artırıyor)</td>
-    <td><span class="badge rule">kural</span> Hız yönetimi<br><span class="badge rule">kural</span> Kronik nokta etüdü</td>
+    <td>65405613_432620260_0</td>
+    <td>98</td>
+    <td>88 <span class="muted">[49–88]</span></td>
+    <td>1</td>
+    <td>%38.4 geçmişte 5 kaza (riski artırıyor)</td>
+    <td><span class="badge rule">kural</span> Kronik nokta etüdü<br><span class="badge rule">kural</span> Geometri iyileştirmesi</td>
   </tr>
   
 </table>
 
 <h2>2. Yeni (emerging) risk adayları</h2>
 
-<p>Son 365 günde <strong>hiç kazası olmayan</strong> ama model skoru yüksek
-1 segment tespit edildi — klasik hotspot analizi bunları
-göremez (kaza geçmişi yok):</p>
-<ul>
-
-  <li><strong>65371816_386841811_0</strong> — risk 90;
-  %42.3 motorway_link yol (riski artırıyor)</li>
-
-</ul>
+<p>Bu hafta Top-N içinde emerging-risk adayı yok.</p>
 
 
 <h2>3. Backtest skorbordu (model vs klasik hotspot)</h2>
@@ -252,11 +255,11 @@ göremez (kaza geçmişi yok):</p>
   
   <tr><td>İsabet oranı (Top-N'de ≥1 kaza)</td><td>0.8</td><td>0.9</td></tr>
   
-  <tr><td>Kaza yakalama %</td><td>44.2</td><td>48.1</td></tr>
+  <tr><td>Kaza yakalama %</td><td>26.0</td><td>29.1</td></tr>
   
-  <tr><td>KSI yakalama %</td><td>44.4</td><td>48.6</td></tr>
+  <tr><td>KSI yakalama %</td><td>24.4</td><td>27.1</td></tr>
   
-  <tr><td>Rastgeleye göre kaldıraç</td><td>610.6</td><td>665.1</td></tr>
+  <tr><td>Rastgeleye göre kaldıraç</td><td>485.9</td><td>543.4</td></tr>
   
 </table>
 <p class="muted">Kaynak: reports/backtest.json (rolling-origin, gerçek gerçekleşmelere karşı).</p>

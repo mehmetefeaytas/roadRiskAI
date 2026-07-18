@@ -348,6 +348,7 @@ async function selectSegment(sid) {
   bus.emit("segment-selected", sid, exp);
   renderDetail(exp.detail);
   loadSparkline(sid);
+  loadMonthly(sid);
 }
 
 function renderDetail(d) {
@@ -416,6 +417,45 @@ async function refreshWeather() {
   if (w.wind_speed_10m != null) parts.push(`${w.wind_speed_10m.toFixed(0)} km/s`);
   if (w.mode === "forecast") parts.push("tahmin");
   parts.forEach(v => badge.append(el("span", null, v)));
+  // Kural tabanlı hava uyarısı (eşik) — banner. Tahmin modeli DEĞİLDİR.
+  try {
+    const a = await jget(`${API}/weather/alerts?t=${encodeURIComponent(isoNow())}`);
+    const al = document.getElementById("wxAlert");
+    if (a.alerts && a.alerts.length) {
+      al.textContent = "⚠ " + a.alerts.map(x => x.text).join(" · ");
+      al.hidden = false;
+    } else { al.hidden = true; }
+  } catch (e) { /* uyarı alınamazsa gizli kalır (uydurma yok) */ }
+}
+
+/* ---- aylık risk trendi (segment kartı) ---- */
+async function loadMonthly(sid) {
+  const wrap = document.getElementById("segMonthly");
+  let d;
+  try { d = await jget(`${API}/risk/${encodeURIComponent(sid)}/monthly`); }
+  catch (e) { wrap.hidden = true; return; }
+  const pts = d.points || [];
+  const svg = document.getElementById("monthlySvg");
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  if (!pts.length) { wrap.hidden = true; return; }
+  const W = 240, H = 54, n = pts.length;
+  const max = Math.max(100, ...pts.map(p => p.risk_score));
+  const bw = (W / n) * 0.7;
+  const NS = "http://www.w3.org/2000/svg";
+  pts.forEach((p, i) => {
+    const h = (p.risk_score / max) * (H - 8);
+    const rct = document.createElementNS(NS, "rect");
+    rct.setAttribute("x", i * (W / n) + (W / n - bw) / 2);
+    rct.setAttribute("y", H - 4 - h);
+    rct.setAttribute("width", bw);
+    rct.setAttribute("height", h);
+    rct.setAttribute("fill", riskColor(p.risk_score));
+    const title = document.createElementNS(NS, "title");
+    title.textContent = `${p.month}: ${p.risk_score}`;
+    rct.appendChild(title);
+    svg.appendChild(rct);
+  });
+  wrap.hidden = false;
 }
 
 /* ---- zaman kontrolü (replay penceresi + 48s tahmin penceresi) ---- */

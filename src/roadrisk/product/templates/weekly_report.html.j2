@@ -18,9 +18,20 @@
   .honesty { background: #F8FAFC; border-left: 4px solid #4F46E5; padding: .8rem 1rem;
              font-size: .85rem; margin-top: 2rem; }
   .muted { color: #6B7280; font-size: .8rem; }
+  .printbtn { position: fixed; top: 1rem; right: 1rem; background: #4F46E5; color: #fff;
+              border: none; border-radius: 8px; padding: .5rem .9rem; font-size: .85rem;
+              font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+  /* Yazdır → PDF: düğmeyi gizle, kâğıda göre sayfalandır (weasyprint gerekmez). */
+  @media print {
+    .printbtn { display: none; }
+    body { margin: 0; max-width: none; font-size: 11pt; }
+    h2 { page-break-after: avoid; }
+    table, tr, .honesty { page-break-inside: avoid; }
+  }
 </style>
 </head>
 <body>
+<button class="printbtn" onclick="window.print()">🖨 PDF olarak kaydet</button>
 <h1>RoadRisk AI — Haftalık Güvenlik Brifingi</h1>
 <p class="muted">Bölge: {{ region }} · Hafta başlangıcı: {{ week_start }} ·
 Referans zaman: {{ t_ref }} · Sıralama: {{ "KSI (şiddet-ağırlıklı)" if ranking == "ksi" else "P(kaza)" }}</p>

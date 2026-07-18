@@ -145,6 +145,18 @@ class PricingConfig(BaseModel):
     )
 
 
+class WeatherAlertsConfig(BaseModel):
+    """Hava uyarısı eşikleri (KURAL tabanlı — tahmin modeli DEĞİL).
+
+    Uyarılar ham hava değerlerinin sabit eşikleri aşmasıyla üretilir; bir tahmin
+    modeli değildir ve UI + API yanıtında öyle etiketlenir.
+    """
+
+    precip_mm: float = 2.5           # saatlik yağış eşiği (mm)
+    wind_kmh: float = 40.0           # rüzgâr hızı eşiği (km/s)
+    storm_weather_code: int = 95     # WMO ≥95 = gök gürültülü fırtına
+
+
 class Paths(BaseModel):
     raw: str = "data/raw"
     interim: str = "data/interim"
@@ -203,6 +215,7 @@ class Config(BaseModel):
 
     weather_variables: list[str] = Field(default_factory=list)
     weather_grid_step_deg: float = 0.0
+    weather_alerts: WeatherAlertsConfig = Field(default_factory=WeatherAlertsConfig)
 
     paths: Paths = Field(default_factory=Paths)
 

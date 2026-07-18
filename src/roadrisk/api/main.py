@@ -422,6 +422,51 @@ def weather(
     )
 
 
+@app.get("/weather/alerts")
+def weather_alerts(
+    response: Response,
+    t: datetime = Query(...),
+    region: str | None = Query(None),
+) -> dict:
+    """t anındaki hava uyarıları (KURAL tabanlı eşik — tahmin modeli DEĞİL).
+
+    Ham hava değerleri config eşiklerini aşarsa uyarı üretilir. Forecast modunda
+    (şimdi..+48s) proaktif; replay'de geçmiş koşulu gösterir.
+    """
+    r = _r(region)
+    ts, mode = _resolve_time(t, r)
+    _cache_headers(response, mode)
+    alerts = _eval_weather_alerts(_weather_at(r, ts, mode), r.cfg.weather_alerts)
+    return {
+        "t": ts.isoformat(), "mode": mode, "alerts": alerts,
+        "note": "Kural tabanlı eşik uyarısı (config), tahmin modeli değildir.",
+    }
+
+
+def _eval_weather_alerts(wx: dict, wa) -> list[dict]:  # noqa: ANN001 - WeatherAlertsConfig
+    """Ham hava değerlerinden eşik-kuralı uyarıları (saf; birim testi edilebilir)."""
+    alerts: list[dict] = []
+    precip, wind, code = (
+        wx.get("precipitation"), wx.get("wind_speed_10m"), wx.get("weather_code")
+    )
+    if precip is not None and precip >= wa.precip_mm:
+        alerts.append({
+            "kind": "precip",
+            "text": f"Yoğun yağış: {precip:.1f} mm/s (eşik {wa.precip_mm}) — ıslak zemin riski.",
+        })
+    if wind is not None and wind >= wa.wind_kmh:
+        alerts.append({
+            "kind": "wind",
+            "text": f"Kuvvetli rüzgâr: {wind:.0f} km/s (eşik {wa.wind_kmh:.0f}).",
+        })
+    if code is not None and code >= wa.storm_weather_code:
+        alerts.append({
+            "kind": "storm",
+            "text": f"Gök gürültülü fırtına (WMO {int(code)}).",
+        })
+    return alerts
+
+
 @app.get("/risk/{segment_id}")
 def risk(
     response: Response,
@@ -511,6 +556,34 @@ def timeline(
     risks = svc.score_timeline(segment_id, stamps)
     points = [{"hour": h, "risk_score": risks[h]} for h in range(24)]
     return {"segment_id": segment_id, "date": date, "points": points}
+
+
+@app.get("/risk/{segment_id}/monthly")
+def monthly(
+    segment_id: str,
+    hour: int = Query(18, ge=0, le=23),
+    region: str | None = Query(None),
+) -> dict:
+    """Segmentin veri penceresindeki aylık risk trendi (temsili gün/saat).
+
+    Her ay için ayın 15'i, verilen saatte (varsayılan 18:00 akşam zirvesi) tek
+    geçişte skorlanır (`score_timeline`). "Bu koridor kötüleşiyor mu?" sorusu için.
+    """
+    r = _r(region)
+    svc = r.svc
+    if segment_id not in set(svc.segments["segment_id"]):
+        raise HTTPException(404, f"Segment bulunamadı: {segment_id}")
+    lo = pd.Timestamp(r.cfg.date_start, tz="UTC")
+    hi = pd.Timestamp(r.cfg.date_end, tz="UTC")
+    months = pd.date_range(lo.normalize().replace(day=1), hi, freq="MS", tz="UTC")
+    stamps = [m + pd.Timedelta(days=14, hours=hour) for m in months]
+    stamps = [min(max(s, lo), hi + pd.Timedelta(hours=23)) for s in stamps]
+    risks = svc.score_timeline(segment_id, stamps)
+    points = [
+        {"month": m.strftime("%Y-%m"), "risk_score": risks[i]}
+        for i, m in enumerate(months)
+    ]
+    return {"segment_id": segment_id, "hour": hour, "points": points}
 
 
 @app.get("/hotspots")
