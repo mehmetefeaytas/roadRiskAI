@@ -217,7 +217,8 @@ async function refreshSegments(force = false) {
     }).addTo(map);
   }
 
-  const segIdx = {};  // sid → layer (focusSegment vurgusu için)
+  const segIdx = {};      // sid → layer (focusSegment vurgusu için)
+  const segCenters = {};  // sid → [lat,lng] (en-yakın-segment tıklama toleransı için)
   state.segLayer = L.geoJSON(data.geojson, {
     renderer: segRenderer,
     style: f => {
@@ -231,19 +232,28 @@ async function refreshSegments(force = false) {
                opacity: state.routeActive ? base * 0.25 : base };
     },
     onEachFeature: (f, layer) => {
-      segIdx[f.properties.segment_id] = layer;
-      layer.on("click", e => onSegmentClick(f.properties.segment_id, e.latlng));
+      const sid = f.properties.segment_id;
+      segIdx[sid] = layer;
+      const co = f.geometry && f.geometry.coordinates;  // [[lng,lat],...]
+      if (co && co.length) {
+        const m = co[Math.floor(co.length / 2)];
+        segCenters[sid] = [m[1], m[0]];
+      }
+      layer.on("click", e => onSegmentClick(sid, e.latlng));
       layer.on("mouseover", () => layer.setStyle({ weight: 7, opacity: 1 }));
       layer.on("mouseout", () => state.segLayer.resetStyle(layer));
     },
   }).addTo(map);
   state._segIdx = segIdx;
+  state._segCenters = segCenters;
   bus.emit("refreshed");
 }
 
 /* Segment tıklaması: Filo/Rota sekmesinde boş konum varsa tıklanan yer
    origin/dest olur (yol üstünden nokta seçimi); aksi halde segment kartı. */
+let _segClickTs = 0;  // en son doğrudan segment tıklaması (harita-tıklama tekilleştirme)
 function onSegmentClick(sid, latlng) {
+  _segClickTs = performance.now();
   if (state.mode === "fleet" && state.fleetTab === "route"
       && (!state.origin || !state.dest) && latlng) {
     const p = [latlng.lat, latlng.lng];
@@ -293,6 +303,26 @@ function clearFocus() {
   if (state.focusMarker) { map.removeLayer(state.focusMarker); state.focusMarker = null; }
 }
 
+/* İnce risk çizgilerini tam isabet ettirmek zor; şehir modunda yola YAKIN
+   (boş zemine) tıklama en yakın segmenti seçer (~300 m tolerans). Doğrudan
+   segmente tıklanmışsa (layer click) burası atlanır (tekilleştirme). */
+function selectNearestSegment(latlng) {
+  const c = state._segCenters;
+  if (!c) return;
+  let best = null, bestD = Infinity;
+  for (const sid in c) {
+    const dlat = c[sid][0] - latlng.lat, dlng = c[sid][1] - latlng.lng;
+    const d = dlat * dlat + dlng * dlng;
+    if (d < bestD) { bestD = d; best = sid; }
+  }
+  if (best && bestD < 9e-6) selectSegment(best);  // ~0,003° ≈ 300 m eşiği
+}
+map.on("click", e => {
+  if (state.mode !== "city") return;
+  if (performance.now() - _segClickTs < 120) return;  // doğrudan segment tıklaması oldu
+  selectNearestSegment(e.latlng);
+});
+
 function paintModeBadge(mode) {
   const badge = document.getElementById("modeBadge");
   if (mode === "forecast") {
@@ -308,14 +338,21 @@ function paintModeBadge(mode) {
 async function selectSegment(sid) {
   state.selectedSid = sid;
   bus.emit("segment-tab");           // aktif modda Segment sekmesine geç
+  // ANINDA geri bildirim: kartı aç + "yükleniyor" göster. Soğuk /risk (SHAP
+  // açıklamasıyla) ~0,6 sn sürebiliyor; beklerken kullanıcı tıklamanın kaydını görsün.
+  document.getElementById("segHint").hidden = true;
+  const card = document.getElementById("segCard");
+  card.hidden = false;
+  document.getElementById("segId").textContent = sid;
+  const loadingScore = document.getElementById("segScore");
+  loadingScore.textContent = "…";
+  loadingScore.style.color = "var(--muted, #647089)";
   let exp;
   try {
     exp = await jget(`${API}/risk/${encodeURIComponent(sid)}` +
                      `?t=${encodeURIComponent(isoNow())}&detail=true`);
   } catch (e) { toast("Açıklama alınamadı."); return; }
-  document.getElementById("segHint").hidden = true;
-  const card = document.getElementById("segCard");
-  card.hidden = false;
+  if (state.selectedSid !== sid) return;  // bu sırada başka segment seçildiyse iptal
   const score = document.getElementById("segScore");
   score.textContent = exp.risk_score; score.style.color = riskColor(exp.risk_score);
   const band = document.getElementById("segBand");
