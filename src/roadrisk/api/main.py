@@ -723,3 +723,96 @@ def departure_scan(
         points=points, best_departure=best,
         objective="total_cost_usd" if persona is not None else "risk_exposure",
     )
+
+
+@app.post("/simulate", response_model=schemas.SimulateResponse)
+def simulate(
+    req: schemas.SimulateRequest,
+    response: Response,
+    region: str | None = Query(None),
+) -> schemas.SimulateResponse:
+    """Müdahale simülasyonu (what-if): seçili segmentlere yol tasarımı değişikliği
+    (hız limiti / yol tipi / şerit) uygulanınca risk nasıl değişir?
+
+    Modeli karşı-olgu (counterfactual) girdiyle yeniden skorlar; ÖNCE/SONRA farkını
+    döner. Çıktı GÖRELİDİR (risk = kalibre P(kaza) 0-100, KSI = yüzdelik) —
+    "önlenen kaza/can" gibi mutlak sayı ÜRETİLMEZ (dürüstlük kuralı).
+    """
+    r = _r(region)
+    ts, mode = _resolve_time(req.t, r)
+    _cache_headers(response, mode)
+    svc = r.svc
+
+    changes = req.overrides.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(
+            422, "En az bir değişiklik alanı verilmeli (maxspeed_kph/highway/lanes)."
+        )
+    valid = set(svc.segments["segment_id"])
+    missing = [s for s in req.segment_ids if s not in valid]
+    if missing:
+        raise HTTPException(404, f"Segment bulunamadı: {missing[:5]}")
+
+    overrides_map = {sid: changes for sid in req.segment_ids}
+    before = svc.score(req.segment_ids, ts).set_index("segment_id")
+    after = svc.score(req.segment_ids, ts, overrides_map).set_index("segment_id")
+
+    ksi_b = ksi_a = None
+    if r.ksi is not None:
+        ksi_b = r.ksi.score(req.segment_ids, ts).set_index("segment_id")["ksi_score"]
+        ksi_a = (
+            r.ksi.score(req.segment_ids, ts, overrides_map)
+            .set_index("segment_id")["ksi_score"]
+        )
+
+    lengths = (
+        svc.segments.set_index("segment_id")["length_m"]
+        .reindex(req.segment_ids)
+        .fillna(0.0)
+    )
+
+    segs: list[schemas.SimSegment] = []
+    exp_before = exp_after = 0.0
+    ksi_deltas: list[int] = []
+    for sid in req.segment_ids:
+        rb, ra = int(before.at[sid, "risk_score"]), int(after.at[sid, "risk_score"])
+        km = float(lengths[sid]) / 1000.0
+        exp_before += (rb / 100.0) * km
+        exp_after += (ra / 100.0) * km
+        kb = int(ksi_b[sid]) if ksi_b is not None else None
+        ka = int(ksi_a[sid]) if ksi_a is not None else None
+        kd = (ka - kb) if (kb is not None and ka is not None) else None
+        if kd is not None:
+            ksi_deltas.append(kd)
+        segs.append(
+            schemas.SimSegment(
+                segment_id=sid,
+                before=schemas.SimScore(
+                    risk_score=rb, prob=float(before.at[sid, "prob"]), ksi_score=kb
+                ),
+                after=schemas.SimScore(
+                    risk_score=ra, prob=float(after.at[sid, "prob"]), ksi_score=ka
+                ),
+                risk_delta=ra - rb,
+                ksi_delta=kd,
+            )
+        )
+
+    n = len(segs)
+    mean_b = sum(s.before.risk_score for s in segs) / n
+    mean_a = sum(s.after.risk_score for s in segs) / n
+    summary = schemas.SimSummary(
+        n_segments=n,
+        mean_risk_before=round(mean_b, 1),
+        mean_risk_after=round(mean_a, 1),
+        mean_risk_delta=round(mean_a - mean_b, 1),
+        risk_exposure_before=round(exp_before, 2),
+        risk_exposure_after=round(exp_after, 2),
+        risk_exposure_delta=round(exp_after - exp_before, 2),
+        mean_ksi_delta=(
+            round(sum(ksi_deltas) / len(ksi_deltas), 1) if ksi_deltas else None
+        ),
+    )
+    return schemas.SimulateResponse(
+        segments=segs, summary=summary, mode=mode, overrides=changes
+    )

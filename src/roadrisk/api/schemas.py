@@ -198,3 +198,66 @@ class HotspotItem(BaseModel):
 class TimelinePoint(BaseModel):
     hour: int
     risk_score: int
+
+
+class SegmentOverride(BaseModel):
+    """What-if karşı-olgu: seçili segmentlere uygulanacak yol tasarımı değişikliği.
+
+    En az bir alan verilmelidir. Değişken alanlar model özellikleridir; başka
+    hiçbir şey değişmez (kaza geçmişi, komşu propagasyonu sabit kalır).
+    """
+
+    maxspeed_kph: float | None = Field(default=None, ge=5, le=130)
+    highway: str | None = None
+    lanes: int | None = Field(default=None, ge=1, le=8)
+
+
+class SimulateRequest(BaseModel):
+    """Müdahale simülasyonu isteği: seçili segmentlere aynı değişikliği uygula."""
+
+    segment_ids: list[str] = Field(min_length=1, max_length=500)
+    t: datetime
+    overrides: SegmentOverride
+
+
+class SimScore(BaseModel):
+    risk_score: int = Field(ge=0, le=100)
+    prob: float
+    ksi_score: int | None = None  # göreli yüzdelik (0-100), mutlak DEĞİL
+
+
+class SimSegment(BaseModel):
+    segment_id: str
+    before: SimScore
+    after: SimScore
+    risk_delta: int          # after - before (negatif = risk düştü)
+    ksi_delta: int | None = None
+
+
+class SimSummary(BaseModel):
+    """Ağ-geneli karşı-olgu özeti (yalnız etkilenen segmentler üzerinde)."""
+
+    n_segments: int
+    mean_risk_before: float
+    mean_risk_after: float
+    mean_risk_delta: float
+    # Maruziyet = Σ (risk/100)·km (cost_model deseni) — mesafe-ağırlıklı.
+    risk_exposure_before: float
+    risk_exposure_after: float
+    risk_exposure_delta: float
+    mean_ksi_delta: float | None = None
+
+
+class SimulateResponse(BaseModel):
+    segments: list[SimSegment]
+    summary: SimSummary
+    method: str = "counterfactual_rescoring"
+    # DÜRÜSTLÜK: skorlar GÖRELİ (risk 0-100 kalibre olasılık, KSI yüzdelik).
+    # "Önlenen kaza/can sayısı" DEĞİLDİR — mutlak birime çevrilmez.
+    note: str = (
+        "Karşı-olgu yeniden skorlama. Risk = kalibre P(kaza) 0-100; KSI = göreli "
+        "yüzdelik. Mutlak olay/can sayısı üretilmez. Değişmeyen: kaza geçmişi, "
+        "komşu propagasyonu."
+    )
+    mode: str = "replay"
+    overrides: dict

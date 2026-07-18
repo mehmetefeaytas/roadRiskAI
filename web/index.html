@@ -331,6 +331,7 @@
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="priority">Öncelik</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="segment">Segment</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="simulate">Simülasyon</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="backtest">Kanıt</button>
     </div>
 
@@ -369,6 +370,56 @@
         </div>
         <div class="detail" id="segDetail"></div>
       </div>
+    </section>
+
+    <section class="tabpane" data-tab="simulate">
+      <p class="hint">Müdahale simülasyonu (<b>what-if</b>): bir segment seçin, ardından
+        <b>hız limiti · yol tipi · şerit</b> değiştirin — model, karşı-olgu senaryoyu yeniden
+        skorlar. Değerler <b>görelidir</b> (kalibre risk / KSI yüzdelik); "önlenen kaza/can"
+        gibi mutlak sayı <b>üretilmez</b>.</p>
+      <div id="simControls" hidden>
+        <div class="field"><label>Seçili segment</label>
+          <div class="val" id="simSid" style="font-family:var(--mono)">—</div></div>
+        <div class="field">
+          <label>Hız limiti — <b><span id="simSpeedVal">50</span></b> km/s
+            <span class="sub" id="simSpeedCur"></span></label>
+          <input type="range" id="simSpeed" min="15" max="110" step="5" value="50"
+                 style="width:100%">
+        </div>
+        <div class="field">
+          <label>Yol tipi <span class="sub" id="simHwCur"></span></label>
+          <select id="simHighway" class="card"
+                  style="padding:8px 10px;font-family:var(--sans);font-size:13px;width:100%;border:1px solid var(--line)">
+            <option value="">(değiştirme)</option>
+            <option value="motorway">Otoyol (motorway)</option>
+            <option value="trunk">Ana arter (trunk)</option>
+            <option value="primary">Birincil (primary)</option>
+            <option value="secondary">İkincil (secondary)</option>
+            <option value="tertiary">Üçüncül (tertiary)</option>
+            <option value="residential">Yerleşim içi (residential)</option>
+            <option value="living_street">Yaşam yolu (living_street)</option>
+            <option value="service">Servis (service)</option>
+            <option value="unclassified">Sınıfsız (unclassified)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Şerit sayısı <span class="sub" id="simLnCur"></span></label>
+          <select id="simLanes" class="card"
+                  style="padding:8px 10px;font-family:var(--sans);font-size:13px;width:100%;border:1px solid var(--line)">
+            <option value="">(değiştirme)</option>
+            <option value="1">1</option><option value="2">2</option>
+            <option value="3">3</option><option value="4">4</option>
+            <option value="5">5</option><option value="6">6</option>
+          </select>
+        </div>
+        <div class="btnrow">
+          <button class="action" id="simReset">Sıfırla</button>
+          <button class="action primary" id="simRun">Simüle et</button>
+        </div>
+        <div id="simResult" hidden></div>
+      </div>
+      <p class="hint" id="simHint">Önce <b>Segment</b> sekmesinden ya da haritadan bir yol
+        segmenti seçin.</p>
     </section>
 
     <section class="tabpane" data-tab="backtest">
@@ -466,9 +517,9 @@
   <!-- Yerel PMTiles basemap (opsiyonel; yüklenemezse raster zincirine düşülür) -->
   <script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js" crossorigin=""></script>
   <!-- ?v= sürümü: tarayıcı önbelleğinin eski JS'i tutmasını önler -->
-  <script src="js/common.js?v=7"></script>
-  <script src="js/city.js?v=7"></script>
-  <script src="js/fleet.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="js/common.js?v=8"></script>
+  <script src="js/city.js?v=8"></script>
+  <script src="js/fleet.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

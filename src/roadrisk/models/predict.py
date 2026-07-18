@@ -89,8 +89,20 @@ class RiskService:
             adj=adj,
         )
 
-    def _feature_frame(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
-        """Verilen segment/zaman için EĞİTİMLE AYNI özellik çerçevesini kurar."""
+    def _feature_frame(
+        self,
+        segment_ids: list[str],
+        t: pd.Timestamp,
+        overrides: dict[str, dict] | None = None,
+    ) -> pd.DataFrame:
+        """Verilen segment/zaman için EĞİTİMLE AYNI özellik çerçevesini kurar.
+
+        `overrides`: what-if karşı-olgu için `{segment_id: {maxspeed_kph|highway|
+        lanes: değer}}`. Verilirse yalnız YOL özniteliği (`_add_road`) değiştirilmiş
+        bir segments KOPYASI kullanılır; parquet'e dokunulmaz. Komşu-kaza propagasyonu
+        (`_add_neighbor_history`) ve tarihsel sayımlar override'dan ETKİLENMEZ — çünkü
+        bunlar kaza geçmişine bağlıdır, yol tasarımına değil (dürüst davranış).
+        """
         base = pd.DataFrame(
             {"segment_id": segment_ids, "timestamp_utc": pd.Timestamp(t)}
         )
@@ -99,7 +111,10 @@ class RiskService:
         base = build_table._add_weather(
             base, self.cfg, wx=self._wx(pd.DatetimeIndex(base["timestamp_utc"]))
         )
-        base = build_table._add_road(base, self.segments)
+        seg_source = (
+            _apply_overrides(self.segments, overrides) if overrides else self.segments
+        )
+        base = build_table._add_road(base, seg_source)
         base = build_table._add_historical(base, self.matched)
         base = build_table._add_neighbor_history(base, self.segments, self.matched, adj=self.adj)
         base = build_table._add_interactions(base)
@@ -137,12 +152,19 @@ class RiskService:
             base = _add_exposure(base, self.exposure)
         return base
 
-    def score(self, segment_ids: list[str], t: pd.Timestamp) -> pd.DataFrame:
+    def score(
+        self,
+        segment_ids: list[str],
+        t: pd.Timestamp,
+        overrides: dict[str, dict] | None = None,
+    ) -> pd.DataFrame:
         """Segment listesi için t anındaki olasılık + 0–100 risk skoru döner.
 
         Belirsizlik bantları mevcutsa `risk_lo`/`risk_hi` kolonları da eklenir.
+        `overrides` verilirse karşı-olgu (what-if) skorlaması yapılır — bkz.
+        `_feature_frame`.
         """
-        frame = self._feature_frame(segment_ids, t)
+        frame = self._feature_frame(segment_ids, t, overrides)
         x = baseline.prepare_x(frame, self.features)
         cat_idx = [i for i, c in enumerate(x.columns) if c in baseline.CAT_FEATURES]
         prob = self.model.predict_proba(Pool(x, cat_features=cat_idx))[:, 1]
@@ -188,6 +210,30 @@ class RiskService:
         """t anındaki {segment_id: risk_score} eşlemesi (rota motoru için)."""
         scored = self.score_all(t)
         return dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+
+
+_OVERRIDABLE = ("maxspeed_kph", "highway", "lanes")
+
+
+def _apply_overrides(
+    segments: gpd.GeoDataFrame, overrides: dict[str, dict]
+) -> gpd.GeoDataFrame:
+    """Yol özniteliklerini (maxspeed_kph/highway/lanes) geçici değiştirilmiş KOPYA.
+
+    What-if karşı-olgu için: parquet'e dokunulmaz, yalnız bellekte kopya üzerinde
+    değişiklik yapılır. Yalnız `_OVERRIDABLE` alanları uygulanır; bilinmeyen
+    segment_id sessizce atlanır (istek doğrulaması API katmanında).
+    """
+    seg = segments.copy()
+    id_col = seg["segment_id"]
+    for sid, changes in overrides.items():
+        mask = (id_col == sid).to_numpy()
+        if not mask.any():
+            continue
+        for col, val in changes.items():
+            if col in _OVERRIDABLE and val is not None:
+                seg.loc[mask, col] = val
+    return seg
 
 
 def _load_segments(cfg: Config) -> gpd.GeoDataFrame:

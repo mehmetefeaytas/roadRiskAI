@@ -151,10 +151,20 @@ class KsiService:
             risk_svc=risk_svc,
         )
 
-    def score_all(self, t: pd.Timestamp) -> pd.DataFrame:
-        """Tüm segmentler için t anındaki KSI yüzdelik skoru."""
+    def score(
+        self,
+        segment_ids: list[str],
+        t: pd.Timestamp,
+        overrides: dict[str, dict] | None = None,
+    ) -> pd.DataFrame:
+        """Segment listesi için t anındaki KSI yüzdelik skoru.
+
+        `overrides` verilirse karşı-olgu (what-if) skorlaması yapılır —
+        RiskService ile aynı özellik-çerçevesi override yolunu paylaşır.
+        Çıktı GÖRELİ yüzdelik (0-100); mutlak KSI/olay sayısı DEĞİL.
+        """
         svc = self._risk_svc
-        frame = svc._feature_frame(svc.segments["segment_id"].tolist(), t)
+        frame = svc._feature_frame(segment_ids, t, overrides)
         x = baseline.prepare_x(frame, self._features)
         cat_idx = [i for i, c in enumerate(x.columns) if c in baseline.CAT_FEATURES]
         pred = self._model.predict(Pool(x, cat_features=cat_idx))
@@ -162,6 +172,10 @@ class KsiService:
         out = frame[["segment_id"]].copy()
         out["ksi_score"] = np.clip(np.round(pct), 0, 100).astype(int)
         return out
+
+    def score_all(self, t: pd.Timestamp) -> pd.DataFrame:
+        """Tüm segmentler için t anındaki KSI yüzdelik skoru."""
+        return self.score(self._risk_svc.segments["segment_id"].tolist(), t)
 
 
 if __name__ == "__main__":

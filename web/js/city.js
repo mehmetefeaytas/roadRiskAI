@@ -4,7 +4,7 @@
 "use strict";
 
 (function city() {
-  const { API, state, bus, map, el, riskColor, isoNow, toast, jget } = window.RR;
+  const { API, state, bus, map, el, riskColor, isoNow, toast, jget, jpost } = window.RR;
 
   const panel = document.getElementById("cityPanel");
 
@@ -17,6 +17,7 @@
       { p.dataset.active = String(p.dataset.tab === name); });
     if (name === "priority") loadPriority();
     if (name === "backtest") loadBacktest();
+    if (name === "simulate") loadSimulate();
   }
   panel.querySelectorAll(".tab").forEach(t =>
     t.addEventListener("click", () => setTab(t.dataset.tab)));
@@ -170,5 +171,101 @@
       "(reports/backtest.json). Model kaybettiği ayda kaybettiği görünür — sayılar masajlanmaz."));
   }
 
-  window.RR.city = { setTab, loadPriority, loadBacktest };
+  /* --- Müdahale simülasyonu (what-if) --- */
+  const $ = (id) => document.getElementById(id);
+
+  async function loadSimulate() {
+    const sid = state.selectedSid;
+    const controls = $("simControls");
+    const hint = $("simHint");
+    $("simResult").hidden = true;
+    if (!sid) {
+      controls.hidden = true;
+      hint.hidden = false;
+      return;
+    }
+    hint.hidden = true;
+    controls.hidden = false;
+    $("simSid").textContent = sid;
+    // Mevcut yol özniteliklerini çek → önizleme + kaydırıcı ön-değeri (dürüst taban).
+    try {
+      const r = await jget(`${API}/risk/${encodeURIComponent(sid)}` +
+                           `?t=${encodeURIComponent(isoNow())}&detail=true`);
+      const road = (r.detail && r.detail.road) || {};
+      const spd = road.maxspeed_kph;
+      if (spd != null) {
+        const v = Math.min(110, Math.max(15, Math.round(spd / 5) * 5));
+        $("simSpeed").value = v; $("simSpeedVal").textContent = v;
+        $("simSpeedCur").textContent = `(mevcut: ${spd})`;
+      } else {
+        $("simSpeedCur").textContent = "(mevcut: tanımsız)";
+      }
+      $("simHwCur").textContent = road.highway ? `(mevcut: ${road.highway})` : "";
+      $("simLnCur").textContent = road.lanes != null ? `(mevcut: ${road.lanes})` : "";
+    } catch (e) { /* öznitelik alınamazsa varsayılan kaydırıcıyla devam */ }
+    $("simHighway").value = ""; $("simLanes").value = "";
+  }
+
+  $("simSpeed").addEventListener("input", () => {
+    $("simSpeedVal").textContent = $("simSpeed").value;
+  });
+  $("simReset").addEventListener("click", () => loadSimulate());
+
+  $("simRun").addEventListener("click", async () => {
+    const sid = state.selectedSid;
+    if (!sid) return;
+    const overrides = { maxspeed_kph: +$("simSpeed").value };
+    if ($("simHighway").value) overrides.highway = $("simHighway").value;
+    if ($("simLanes").value) overrides.lanes = +$("simLanes").value;
+    let data;
+    try {
+      data = await jpost(`${API}/simulate`,
+        { segment_ids: [sid], t: isoNow(), overrides });
+    } catch (e) { toast("Simülasyon başarısız — API çalışıyor mu?"); return; }
+    renderSimResult(data.segments[0], data.note);
+    window.RR.focusSegment(sid);
+  });
+
+  function gauge(label, score) {
+    const g = el("div", "simg");
+    g.style.cssText = "flex:1;text-align:center";
+    const num = el("div", null, String(score));
+    num.style.cssText = `font-family:var(--mono);font-size:30px;font-weight:800;color:${riskColor(score)}`;
+    g.append(el("div", "cap", label), num);
+    return g;
+  }
+
+  function renderSimResult(seg, note) {
+    const box = $("simResult");
+    box.hidden = false;
+    box.replaceChildren();
+    box.append(el("div", "cap", "Risk — karşı-olgu (önce → sonra)"));
+
+    const row = el("div"); row.style.cssText = "display:flex;align-items:center;gap:8px;margin:6px 0";
+    const rd = seg.after.risk_score - seg.before.risk_score;
+    const arrow = el("div", null, rd === 0 ? "→" : (rd < 0 ? "▼" : "▲"));
+    arrow.style.cssText = `font-size:20px;font-weight:800;color:${rd <= 0 ? "#17A673" : "#DC2743"}`;
+    row.append(gauge("önce", seg.before.risk_score), arrow,
+               gauge("sonra", seg.after.risk_score));
+    box.append(row);
+
+    const dlabel = el("div", null,
+      `Risk değişimi: ${rd > 0 ? "+" : ""}${rd} puan ` +
+      (rd < 0 ? "(düşüş)" : rd > 0 ? "(artış)" : "(değişmedi)"));
+    dlabel.style.cssText = "text-align:center;font-weight:600;font-size:13px";
+    box.append(dlabel);
+
+    if (seg.before.ksi_score != null && seg.after.ksi_score != null) {
+      const kd = seg.after.ksi_score - seg.before.ksi_score;
+      const kl = el("div", null,
+        `KSI önceliği (göreli yüzdelik): ${seg.before.ksi_score} → ${seg.after.ksi_score} ` +
+        `(${kd > 0 ? "+" : ""}${kd})`);
+      kl.style.cssText = "text-align:center;font-size:12.5px;color:var(--muted);margin-top:4px";
+      box.append(kl);
+    }
+    box.append(el("p", "note", note ||
+      "Karşı-olgu yeniden skorlama; değerler görelidir, mutlak olay/can sayısı değildir."));
+  }
+
+  window.RR.city = { setTab, loadPriority, loadBacktest, loadSimulate };
 })();
