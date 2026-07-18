@@ -17,6 +17,38 @@ paths:
   interim: "data/la/interim"
   processed: "data/la/processed"
 
-# Suç katmanı: SFPD şeması SF'ye özgüdür; LA için LAPD veri seti ayrıca
-# eşlenmedikçe katman DÜRÜSTÇE kapalıdır (uydurma yok).
-crime: null
+# Suç katmanı: LAPD "Crime Data from 2020 to Present" (data.lacity.org,
+# loginsiz Socrata). Downtown bbox + 2021-01..2023-06 penceresinde 98.156
+# gerçek kayıt doğrulandı. LAPD şeması SFPD'den farklı: tarih (date_occ) ve
+# saat ('HHMM' time_occ) ayrı alanlardadır → field_map bunu eşler.
+crime:
+  socrata_url: "https://data.lacity.org/resource/2nrs-mtv8.json"
+  kernel_sigma_m: 150.0
+  cutoff_m: 450.0
+  serve_model: false
+  field_map:
+    date: date_occ
+    time_hhmm: time_occ
+    category: crm_cd_desc
+    lat: lat
+    lon: lon
+  # LAPD kategori adları → ağırlık (SF felsefesiyle aynı: şiddet + araç odaklı;
+  # kimlik hırsızlığı gibi mekân-bağımsız suçlar bilinçli DIŞARIDA).
+  category_weights:
+    "CRIMINAL HOMICIDE": 1.0
+    "ROBBERY": 1.0
+    "ATTEMPTED ROBBERY": 0.9
+    "ASSAULT WITH DEADLY WEAPON, AGGRAVATED ASSAULT": 0.8
+    "INTIMATE PARTNER - AGGRAVATED ASSAULT": 0.7
+    "BRANDISH WEAPON": 0.7
+    "SHOTS FIRED AT INHABITED DWELLING": 0.7
+    "BATTERY - SIMPLE ASSAULT": 0.5
+    "VEHICLE - STOLEN": 0.5
+    "CRIMINAL THREATS - NO WEAPON DISPLAYED": 0.4
+    "BURGLARY": 0.4
+    "ARSON": 0.4
+    "BURGLARY FROM VEHICLE": 0.3
+    "THEFT, PERSON": 0.3
+    "PICKPOCKET": 0.3
+    "THEFT FROM MOTOR VEHICLE - GRAND ($950.01 AND OVER)": 0.2
+    "THEFT-GRAND ($950.01 & OVER)EXCPT,GUNS,FOWL,LIVESTK,PROD": 0.2

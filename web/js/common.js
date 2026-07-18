@@ -134,10 +134,29 @@ mountBasemap(0);
 map.createPane("crimePane"); map.getPane("crimePane").style.zIndex = 640;
 map.createPane("routes"); map.getPane("routes").style.zIndex = 650;
 
+/* Canvas renderer: 27k+ polyline SVG DOM yerine tek canvas'a çizilir —
+   pan/zoom/zaman değişimlerindeki "kasma"nın ana çözümü. */
+const segRenderer = L.canvas({ padding: 0.4 });
+const crimeRenderer = L.canvas({ pane: "crimePane", padding: 0.4 });
+
 /* ---- segment katmanları (kaza riski + opsiyonel suç) ---- */
-async function refreshSegments() {
+let _lastFetch = { bbox: null, key: null };  // tamponlu bbox önbelleği
+
+function _viewportInLast() {
+  if (!_lastFetch.bbox) return false;
   const b = map.getBounds();
-  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(5)).join(",");
+  const [w, s, e, n] = _lastFetch.bbox;
+  return b.getWest() >= w && b.getEast() <= e && b.getSouth() >= s && b.getNorth() <= n;
+}
+
+async function refreshSegments(force = false) {
+  const key = `${isoNow()}|${state.model}|${state.crime}|${state.routeActive}`;
+  // Görünüm son tamponlu bbox içindeyse ve veri anahtarı değişmediyse atla.
+  if (!force && key === _lastFetch.key && _viewportInLast()) return;
+
+  const b = map.getBounds().pad(0.3);  // %30 tampon: küçük pan'lar isteğe dönüşmez
+  const bboxArr = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  const bbox = bboxArr.map(v => v.toFixed(5)).join(",");
   const token = ++state.fetchToken;
   const inc = "interval" + (state.crime ? ",crime" : "");
   let data;
@@ -146,6 +165,7 @@ async function refreshSegments() {
                       `&model=${state.model}&include=${inc}`);
   } catch (e) { toast("Segmentler alınamadı — API çalışıyor mu?"); return; }
   if (token !== state.fetchToken) return;
+  _lastFetch = { bbox: bboxArr, key };
   paintModeBadge(data.mode);
 
   if (state.segLayer) map.removeLayer(state.segLayer);
@@ -154,7 +174,7 @@ async function refreshSegments() {
   // Suç alt-katmanı: mor geniş zemin çizgisi (kaza rampasının ALTINDA).
   if (state.crime) {
     state.crimeLayer = L.geoJSON(data.geojson, {
-      pane: "crimePane",
+      renderer: crimeRenderer,
       style: f => {
         const c = f.properties.crime_risk || 0;
         // Yüzdelik skor şehrin yarısını >50 yapar; haritayı boğmamak için
@@ -168,6 +188,7 @@ async function refreshSegments() {
   }
 
   state.segLayer = L.geoJSON(data.geojson, {
+    renderer: segRenderer,
     style: f => {
       const p = f.properties;
       const s = p.risk_score;
@@ -394,7 +415,12 @@ document.getElementById("crimeToggle").addEventListener("click", () => {
   refreshSegments();
 });
 
-map.on("moveend", () => { refreshSegments(); bus.emit("moveend"); });
+/* moveend debounce: hızlı pan/zoom zincirinde tek istek. */
+let _moveT = null;
+map.on("moveend", () => {
+  clearTimeout(_moveT);
+  _moveT = setTimeout(() => { refreshSegments(); bus.emit("moveend"); }, 250);
+});
 
 /* Dışa açılan çekirdek (city/fleet/app modülleri kullanır). */
 window.RR = {

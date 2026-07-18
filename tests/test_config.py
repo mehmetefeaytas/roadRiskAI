@@ -62,8 +62,10 @@ class TestRegionMerge:
         # Bölge dosyasında olmayan anahtarlar tabandan gelir.
         assert cfg.date_start.year == 2021
         assert cfg.personas  # taban personas korunur
-        # LA suç katmanı dürüstçe kapalı.
-        assert cfg.crime is None
+        # LA suç katmanı LAPD sağlayıcısıyla açık (field_map: date+HHMM).
+        assert cfg.crime is not None
+        assert "lacity.org" in cfg.crime.socrata_url
+        assert cfg.crime.field_map["date"] == "date_occ"
         # Yollar SF'den ayrık.
         assert cfg.paths.raw == "data/la/raw"
 

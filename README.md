@@ -116,14 +116,35 @@ dosyaları + istasyon metadata'sı `data/raw/pems/` altına indirilir (Clearingh
 `python -m roadrisk.data.exposure` profilleri üretir. Dosyalar yoksa hacim özniteliği
 tabloya hiç girmez (etiketli config-off — sahte hacim üretilmez).
 
-## Bölge değiştirme (kanıtlı)
+## Bölge değiştirme (kanıtlı) + çoklu-şehir suç verisi
 
 ```bash
 ROADRISK_REGION=los_angeles ROADRISK_MODELS_DIR=models/la make data features train
 ```
-`config/regions/los_angeles.yaml` (Downtown LA bbox) taban config üzerine derin-birleşir;
-veri/model yolları SF'den izole edilir. Koşu sonucu: `reports/region_swap_la.md`.
-LA'da suç katmanı kapalıdır (`crime: null`) — LAPD şeması ayrıca eşlenmedikçe uydurulmaz.
+`config/regions/*.yaml` taban config üzerine derin-birleşir; veri/model yolları SF'den
+izole edilir. LA koşu sonucu: `reports/region_swap_la.md`.
+
+Suç katmanı **sağlayıcı-parametriktir** (`crime.field_map`): her şehrin açık veri şeması
+farklı olsa da aynı indeks pipeline'ı çalışır. Doğrulanmış kaynaklar (hepsi loginsiz Socrata):
+
+| Bölge | Kaynak | Pencere kaydı | Şema farkı |
+|---|---|---|---|
+| San Francisco | SFPD `wg3w-h783` | 324.216 → ağırlıklı 163.617 | tek datetime + düz lat/lon |
+| Los Angeles (Downtown) | LAPD `2nrs-mtv8` | 98.156 → ağırlıklı 57.399 | `date_occ` + `time_occ` (HHMM) |
+| Oakland (hazır config) | CrimeWatch `ppgh-7dqv` | 171.919 | GeoJSON Point (`location`) |
+
+LA suç indeksi kuruludur (`data/la/processed/crime_index.parquet`); Oakland tek komutla
+koşulabilir (`config/regions/oakland.yaml` başlığındaki yönerge). San Jose portalı bu
+ağdan 403 döndürüyor (gerekirse VPN); Sacramento ArcGIS tabanlı (Socrata değil, v3 adayı).
+
+## Performans notları
+
+- API yanıtları **gzip'li** (tüm-şehir GeoJSON 7,8 MB → ~0,6 MB tel üzerinde).
+- `/segments` geometri önbelleği: koordinatlar ~1 m'ye yuvarlanır, bbox filtresi numpy
+  maskesiyle; sıcak saat isteği ~0,3 s.
+- Harita **canvas renderer** kullanır (27 bin SVG DOM düğümü yerine tek canvas) +
+  %30 tamponlu bbox ve 250 ms debounce: küçük pan/zoom'lar hiç istek üretmez.
+- Saatlik skor önbelleği (64 saat) rota/hotspot/öncelik uçlarınca paylaşılır.
 
 ## Bilinen kısıtlar
 

@@ -38,11 +38,19 @@ CRIME_PARQUET = "crime.parquet"
 #: Socrata sayfa boyutu (API üst sınırı 50k civarı güvenli).
 PAGE_SIZE = 50_000
 
-_SELECT_FIELDS = (
-    "incident_datetime,incident_category,latitude,longitude,police_district"
-)
 _LOCAL_TZ = "America/Los_Angeles"
 _HTTP_HEADERS = {"User-Agent": "Mozilla/5.0"}
+
+
+def _time_field(cfg: Config) -> str:
+    """Tarih filtresi/sıralamada kullanılacak alan (datetime veya date)."""
+    fm = cfg.crime.field_map
+    return fm.get("datetime") or fm["date"]
+
+
+def _select_fields(cfg: Config) -> str:
+    """Socrata $select listesi — field_map'teki gerçek alan adlarından."""
+    return ",".join(dict.fromkeys(cfg.crime.field_map.values()))
 
 
 @retry(
@@ -73,8 +81,9 @@ def download_crime(cfg: Config) -> list[Path]:
     raw_dir = cfg.paths.resolved("raw") / CRIME_RAW_SUBDIR
     raw_dir.mkdir(parents=True, exist_ok=True)
 
+    tfield = _time_field(cfg)
     where = (
-        f"incident_datetime between '{cfg.date_start}T00:00:00'"
+        f"{tfield} between '{cfg.date_start}T00:00:00'"
         f" and '{cfg.date_end}T23:59:59'"
     )
     paths: list[Path] = []
@@ -86,9 +95,9 @@ def download_crime(cfg: Config) -> list[Path]:
             logger.info("Önbellek mevcut: %s (%d satır)", dest.name, len(rows))
         else:
             params = {
-                "$select": _SELECT_FIELDS,
+                "$select": _select_fields(cfg),
                 "$where": where,
-                "$order": "incident_datetime",
+                "$order": tfield,
                 "$limit": PAGE_SIZE,
                 "$offset": page * PAGE_SIZE,
             }
@@ -146,17 +155,43 @@ def load_crime(cfg: Config, *, use_cache: bool = True) -> gpd.GeoDataFrame:
 def clean_crime(df: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     """Ham Socrata satırlarını temizler ve kategori ağırlığı atar (saf fonksiyon).
 
-    load_crime'dan ayrıdır ki birim testleri ağ olmadan çalışabilsin.
+    Sağlayıcı şeması `cfg.crime.field_map` ile çözülür (SFPD/LAPD/Oakland
+    varyantları — bkz. CrimeConfig). load_crime'dan ayrıdır ki birim testleri
+    ağ olmadan çalışabilsin.
     """
     assert cfg.crime is not None  # load_crime garanti eder; tip daraltma
+    fm = cfg.crime.field_map
 
-    dt_local_naive = pd.to_datetime(df.get("incident_datetime"), errors="coerce")
+    # Zaman: tek datetime alanı VEYA ayrı tarih + 'HHMM' saat alanı (LAPD).
+    if "datetime" in fm:
+        dt_local_naive = pd.to_datetime(df.get(fm["datetime"]), errors="coerce")
+    else:
+        date_part = pd.to_datetime(df.get(fm["date"]), errors="coerce")
+        hhmm = (
+            df.get(fm["time_hhmm"], pd.Series(dtype=str))
+            .astype(str).str.extract(r"(\d+)", expand=False)
+            .fillna("0").astype(int)
+        )
+        dt_local_naive = date_part.dt.normalize() + pd.to_timedelta(
+            (hhmm // 100).clip(0, 23), unit="h"
+        ) + pd.to_timedelta((hhmm % 100).clip(0, 59), unit="m")
     dt_local = dt_local_naive.dt.tz_localize(
         _LOCAL_TZ, ambiguous="NaT", nonexistent="NaT"
     )
-    lat = pd.to_numeric(df.get("latitude"), errors="coerce")
-    lon = pd.to_numeric(df.get("longitude"), errors="coerce")
-    category = df.get("incident_category", pd.Series(dtype=str)).fillna("")
+
+    # Koordinat: düz lat/lon alanları VEYA GeoJSON Point alanı (Oakland).
+    if "point" in fm:
+        pts = df.get(fm["point"], pd.Series(dtype=object))
+        coords = pts.map(
+            lambda p: p.get("coordinates") if isinstance(p, dict) else None
+        )
+        lon = pd.to_numeric(coords.map(lambda c: c[0] if c else None), errors="coerce")
+        lat = pd.to_numeric(coords.map(lambda c: c[1] if c else None), errors="coerce")
+    else:
+        lat = pd.to_numeric(df.get(fm["lat"]), errors="coerce")
+        lon = pd.to_numeric(df.get(fm["lon"]), errors="coerce")
+
+    category = df.get(fm["category"], pd.Series(dtype=str)).fillna("")
 
     out = pd.DataFrame(
         {

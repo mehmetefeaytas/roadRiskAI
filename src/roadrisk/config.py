@@ -74,6 +74,19 @@ class CrimeConfig(BaseModel):
     socrata_url: str = "https://data.sfgov.org/resource/wg3w-h783.json"
     kernel_sigma_m: float = 150.0
     cutoff_m: float = 450.0
+    # Sağlayıcı alan eşlemesi — her şehir portalının şeması farklıdır:
+    #   datetime            → tek ISO zaman alanı (SFPD, Oakland)
+    #   date + time_hhmm    → ayrı tarih + 'HHMM' saat alanı (LAPD)
+    #   lat + lon           → düz koordinat alanları (SFPD, LAPD)
+    #   point               → GeoJSON Point alanı (Oakland 'location')
+    field_map: dict[str, str] = Field(
+        default_factory=lambda: {
+            "datetime": "incident_datetime",
+            "category": "incident_category",
+            "lat": "latitude",
+            "lon": "longitude",
+        }
+    )
     # Olay kategorisi → ağırlık; listede olmayan kategoriler indekse girmez.
     category_weights: dict[str, float] = Field(default_factory=dict)
     serve_model: bool = False  # True → rota maliyetinde indeks yerine model skoru

@@ -1,0 +1,46 @@
+# Oakland — merkez bölge (üçüncü bölge; kaynaklar doğrulandı, koşu isteğe bağlı).
+# Kullanım:
+#   ROADRISK_REGION=oakland ROADRISK_MODELS_DIR=models/oakland \
+#     make data features train
+# CCRS statewide CSV'leri yeniden indirmemek için:
+#   mkdir -p data/oakland/raw && ln -sfn ../../raw/crashes data/oakland/raw/crashes
+region_name: "Oakland (Merkez), California"
+place: null          # bbox'tan graf
+bbox:
+  north: 37.850
+  south: 37.770
+  east: -122.220
+  west: -122.310
+
+paths:
+  raw: "data/oakland/raw"
+  interim: "data/oakland/interim"
+  processed: "data/oakland/processed"
+
+# Suç katmanı: Oakland CrimeWatch (data.oaklandca.gov, loginsiz Socrata).
+# 2021-01..2023-06 penceresinde 171.919 kayıt doğrulandı. Konum GeoJSON
+# Point alanındadır ('location') → field_map 'point' varyantı.
+crime:
+  socrata_url: "https://data.oaklandca.gov/resource/ppgh-7dqv.json"
+  kernel_sigma_m: 150.0
+  cutoff_m: 450.0
+  serve_model: false
+  field_map:
+    datetime: datetime
+    category: crimetype
+    point: location
+  # Gerçek crimetype değerlerinden (canlı sorgu, 2021-23 penceresi) seçildi.
+  category_weights:
+    "HOMICIDE": 1.0
+    "ROBBERY": 1.0
+    "FELONY ASSAULT": 0.8
+    "WEAPONS": 0.7
+    "MISDEMEANOR ASSAULT": 0.5
+    "STOLEN VEHICLE": 0.5
+    "THREATS": 0.4
+    "BURG - RESIDENTIAL": 0.4
+    "BURG - COMMERCIAL": 0.4
+    "ARSON": 0.4
+    "BURG - AUTO": 0.3
+    "GRAND THEFT": 0.2
+    "PETTY THEFT": 0.2

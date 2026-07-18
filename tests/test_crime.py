@@ -151,3 +151,68 @@ class TestCrimeIndexService:
         meta = idx.meta()
         assert meta["method"] == "historical_density_index"
         assert len(meta["bands"]) == 12
+
+
+class TestFieldMap:
+    def _cfg(self, field_map: dict, weights: dict) -> Config:
+        return Config(
+            region_name="Test",
+            bbox=BBox(north=34.08, south=34.01, east=-118.20, west=-118.29),
+            date_start="2021-01-01",
+            date_end="2023-06-30",
+            crime=CrimeConfig(field_map=field_map, category_weights=weights),
+        )
+
+    def test_lapd_tarih_arti_hhmm(self) -> None:
+        cfg = self._cfg(
+            {"date": "date_occ", "time_hhmm": "time_occ",
+             "category": "crm_cd_desc", "lat": "lat", "lon": "lon"},
+            {"ROBBERY": 1.0},
+        )
+        df = pd.DataFrame(
+            {
+                "date_occ": ["2022-05-10T00:00:00.000", "2022-05-10T00:00:00.000"],
+                "time_occ": ["0845", "2330"],
+                "crm_cd_desc": ["ROBBERY", "ROBBERY"],
+                "lat": ["34.05", "34.05"],
+                "lon": ["-118.25", "-118.25"],
+            }
+        )
+        out = crime_mod.clean_crime(df, cfg)
+        assert len(out) == 2
+        assert out["hour"].tolist() == [8, 23]
+        assert out["weight"].tolist() == [1.0, 1.0]
+
+    def test_oakland_geojson_point(self) -> None:
+        cfg = self._cfg(
+            {"datetime": "datetime", "category": "crimetype", "point": "location"},
+            {"ROBBERY": 1.0},
+        )
+        cfg = cfg.model_copy(
+            update={"bbox": BBox(north=37.85, south=37.77, east=-122.22, west=-122.31)}
+        )
+        df = pd.DataFrame(
+            {
+                "datetime": ["2022-05-10T14:00:00.000", "2022-05-10T15:00:00.000"],
+                "crimetype": ["ROBBERY", "ROBBERY"],
+                "location": [
+                    {"type": "Point", "coordinates": [-122.2737, 37.8077]},
+                    None,  # konumsuz kayıt düşmeli
+                ],
+            }
+        )
+        out = crime_mod.clean_crime(df, cfg)
+        assert len(out) == 1
+        assert out.iloc[0]["latitude"] == 37.8077
+        assert out.iloc[0]["hour"] == 14
+
+    def test_sfpd_varsayilan_field_map_geri_uyumlu(self) -> None:
+        cfg = Config(
+            region_name="Test",
+            bbox=BBox(north=37.84, south=37.70, east=-122.34, west=-122.53),
+            date_start="2021-01-01",
+            date_end="2023-06-30",
+            crime=CrimeConfig(category_weights={"Robbery": 1.0}),
+        )
+        out = crime_mod.clean_crime(_raw_rows(), cfg)
+        assert len(out) == 1  # yalnız Robbery ağırlıklı

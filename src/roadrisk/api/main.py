@@ -100,6 +100,21 @@ async def lifespan(app: FastAPI):
         zip(svc.segments["segment_id"], zip(cen.y.to_numpy(), cen.x.to_numpy(), strict=True),
             strict=True)
     )
+    # /segments için önceden hesaplanmış hafif geometri önbelleği:
+    # koordinatlar 5 ondalığa (~1 m) yuvarlanır — payload ~%40 küçülür; bbox
+    # filtresi merkez-nokta numpy maskesiyle yapılır (geopandas .cx'ten hızlı).
+    import numpy as np
+
+    geom_cache = {
+        "ids": segments["segment_id"].to_numpy(),
+        "lat": np.array([centroids[s][0] for s in segments["segment_id"]]),
+        "lon": np.array([centroids[s][1] for s in segments["segment_id"]]),
+        "highway": segments["highway"].astype(str).to_numpy(),
+        "coords": [
+            [[round(x, 5), round(y, 5)] for x, y in geom.coords]
+            for geom in segments.geometry
+        ],
+    }
     # Saatlik hava (rozet için).
     wx = weather_mod.fetch_weather(cfg)
     wx_hourly = wx.groupby("time_utc", as_index=False).mean(numeric_only=True)
@@ -118,7 +133,7 @@ async def lifespan(app: FastAPI):
 
     _state.update(
         cfg=cfg, svc=svc, graph=graph, segments=segments, centroids=centroids,
-        weather=wx_hourly, stgnn=stgnn, crime=crime, ksi=ksi,
+        weather=wx_hourly, stgnn=stgnn, crime=crime, ksi=ksi, geom=geom_cache,
     )
     logger.info(
         "Servis hazır: %d segment. STGNN: %s, suç katmanı: %s",
@@ -132,6 +147,10 @@ app = FastAPI(title="RoadRisk AI", version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
+# 7.8 MB'lık tüm-şehir GeoJSON yanıtı gzip ile ~0.86 MB'a iner (9×).
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 @app.get("/health", response_model=schemas.HealthResponse)
@@ -170,6 +189,8 @@ def segments(
     0-100) eklenir; bkz. /crime/meta yöntem beyanı. Yanıttaki `mode` alanı
     `replay` (geçmiş) | `forecast` (48s tahmin havası) ayrımını taşır.
     """
+    import numpy as np
+
     ts, mode = _resolve_time(t)
     if model == "stgnn":
         stgnn = _state.get("stgnn")
@@ -179,39 +200,62 @@ def segments(
     else:
         scored = _scored(ts)
 
-    gdf = _state["segments"].merge(scored, on="segment_id", how="inner")
+    g = _state["geom"]
+    mask = np.ones(len(g["ids"]), dtype=bool)
     if bbox:
         try:
             w, s, e, n = (float(v) for v in bbox.split(","))
         except ValueError as err:
             raise HTTPException(400, "bbox formatı: west,south,east,north") from err
-        gdf = gdf.cx[w:e, s:n]
+        mask = (g["lon"] >= w) & (g["lon"] <= e) & (g["lat"] >= s) & (g["lat"] <= n)
 
-    cols = ["segment_id", "risk_score", "prob", "highway", "geometry"]
     wants = set(include.split(",")) if include else set()
-    if "interval" in wants and "risk_lo" in gdf.columns:
-        cols += ["risk_lo", "risk_hi"]
-    out = gdf[cols].copy()
-    out["risk_score"] = out["risk_score"].fillna(0).astype(int)
-    out["prob"] = out["prob"].fillna(0.0).round(4)
-    if "risk_lo" in out.columns:
-        out["risk_lo"] = out["risk_lo"].fillna(0).astype(int)
-        out["risk_hi"] = out["risk_hi"].fillna(0).astype(int)
-
-    wants_crime = "crime" in wants
-    if wants_crime:
+    has_interval = "interval" in wants and "risk_lo" in scored.columns
+    # Skor sözlükleri (saatlik önbellekten; STGNN yalnız ilçe kapsamını döner).
+    risk_map = dict(zip(scored["segment_id"], scored["risk_score"], strict=True))
+    prob_map = dict(zip(scored["segment_id"], scored["prob"], strict=True))
+    if has_interval:
+        lo_map = dict(zip(scored["segment_id"], scored["risk_lo"], strict=True))
+        hi_map = dict(zip(scored["segment_id"], scored["risk_hi"], strict=True))
+    cmap: dict | None = None
+    if "crime" in wants:
         crime = _state.get("crime")
         if crime is None:
             raise HTTPException(404, "Suç katmanı mevcut değil (make data).")
         cmap = crime.risk_by_segment(ts)
-        out["crime_risk"] = out["segment_id"].map(cmap).fillna(0).astype(int)
+
+    features = []
+    idx = np.nonzero(mask)[0]
+    for i in idx:
+        sid = g["ids"][i]
+        risk = risk_map.get(sid)
+        if risk is None:  # model kapsamı dışında (örn. STGNN ilçe dışı)
+            continue
+        props = {
+            "segment_id": sid,
+            "risk_score": int(risk),
+            "prob": round(float(prob_map[sid]), 4),
+            "highway": g["highway"][i],
+        }
+        if has_interval:
+            props["risk_lo"] = int(lo_map[sid])
+            props["risk_hi"] = int(hi_map[sid])
+        if cmap is not None:
+            props["crime_risk"] = int(cmap.get(sid, 0))
+        features.append(
+            {
+                "type": "Feature",
+                "properties": props,
+                "geometry": {"type": "LineString", "coordinates": g["coords"][i]},
+            }
+        )
 
     return {
         "t": ts.isoformat(),
         "mode": mode,
         "model": model,
-        "count": int(len(out)),
-        "geojson": json.loads(out.to_json()),
+        "count": len(features),
+        "geojson": {"type": "FeatureCollection", "features": features},
     }
 
 
