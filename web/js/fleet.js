@@ -74,6 +74,7 @@
   }
   document.getElementById("routeReset").addEventListener("click", () => {
     state.origin = state.dest = null; state.armed = "origin"; clearRoutes();
+    window.RR.clearFocus();
     document.getElementById("tradeoff").classList.remove("show");
     document.getElementById("departChart").hidden = true;
     renderPoints();
@@ -157,7 +158,10 @@
       meta.append(el("div", "id", sg.segment_id),
                   el("div", "sub", `${sg.length_m} m · suç ${sg.crime_risk ?? 0}`));
       row.append(chip, meta);
-      row.addEventListener("click", () => window.RR.selectSegment(sg.segment_id));
+      row.addEventListener("click", () => {
+        window.RR.focusSegment(sg.segment_id, null);
+        window.RR.selectSegment(sg.segment_id);
+      });
       box.appendChild(row);
     });
   }

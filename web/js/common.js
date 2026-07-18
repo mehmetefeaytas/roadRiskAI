@@ -187,6 +187,7 @@ async function refreshSegments(force = false) {
     }).addTo(map);
   }
 
+  const segIdx = {};  // sid → layer (focusSegment vurgusu için)
   state.segLayer = L.geoJSON(data.geojson, {
     renderer: segRenderer,
     style: f => {
@@ -200,11 +201,55 @@ async function refreshSegments(force = false) {
                opacity: state.routeActive ? base * 0.25 : base };
     },
     onEachFeature: (f, layer) => {
-      layer.on("click", () => selectSegment(f.properties.segment_id));
+      segIdx[f.properties.segment_id] = layer;
+      layer.on("click", e => onSegmentClick(f.properties.segment_id, e.latlng));
       layer.on("mouseover", () => layer.setStyle({ weight: 7, opacity: 1 }));
       layer.on("mouseout", () => state.segLayer.resetStyle(layer));
     },
   }).addTo(map);
+  state._segIdx = segIdx;
+  bus.emit("refreshed");
+}
+
+/* Segment tıklaması: Filo/Rota sekmesinde boş konum varsa tıklanan yer
+   origin/dest olur (yol üstünden nokta seçimi); aksi halde segment kartı. */
+function onSegmentClick(sid, latlng) {
+  if (state.mode === "fleet" && state.fleetTab === "route"
+      && (!state.origin || !state.dest) && latlng) {
+    const p = [latlng.lat, latlng.lng];
+    if (state.armed === "origin") { state.origin = p; state.armed = "dest"; }
+    else { state.dest = p; state.armed = "origin"; }
+    if (window.RR.fleet) window.RR.fleet.renderPoints();
+    return;
+  }
+  selectSegment(sid);
+}
+
+/* ---- segment odak + kalıcı vurgu ----
+   Öncelik/hotspot/rota-dökümü satırları buradan geçer: haritayı segmentin
+   GEOMETRİSİNE oturtur ve segmenti kalın vurgu çizgisiyle işaretler. */
+function focusSegment(sid, latlng) {
+  const apply = () => {
+    const layer = state._segIdx && state._segIdx[sid];
+    if (!layer) return false;
+    clearFocus();
+    map.fitBounds(layer.getBounds().pad(0.6), { maxZoom: 17 });
+    state.focusMarker = L.polyline(layer.getLatLngs(), {
+      pane: "routes", color: "#4F46E5", weight: 10, opacity: 0.45,
+    }).addTo(map);
+    return true;
+  };
+  if (apply()) return;
+  // Segment mevcut tamponun dışında: önce konuma uç, veri gelince vurgula.
+  if (latlng) map.setView(latlng, 16);
+  const once = () => { apply(); offRefreshed(once); };
+  const offRefreshed = (fn) => {
+    bus._h.refreshed = (bus._h.refreshed || []).filter(h => h !== fn);
+  };
+  bus.on("refreshed", once);
+}
+function clearFocus() {
+  if (state.focusMarker) { map.removeLayer(state.focusMarker); state.focusMarker = null; }
 }
 
 function paintModeBadge(mode) {
@@ -426,5 +471,6 @@ map.on("moveend", () => {
 window.RR = {
   API, state, bus, map, el, riskColor, crimeColor,
   isoNow, dateNow, isoAt, tw, toast, jget, jpost,
-  refreshSegments, refreshWeather, selectSegment, paintTime, onTimeChanged, slider,
+  refreshSegments, refreshWeather, selectSegment, focusSegment, clearFocus,
+  paintTime, onTimeChanged, slider,
 };

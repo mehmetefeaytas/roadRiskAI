@@ -52,12 +52,9 @@
         row.append(chip, meta);
         if (it.emerging) row.append(el("span", "pill emerging", "yeni risk"));
         row.addEventListener("click", () => {
-          if (it.lat != null) {
-            map.setView([it.lat, it.lng], 16);
-            if (state.focusMarker) map.removeLayer(state.focusMarker);
-            state.focusMarker = L.circleMarker([it.lat, it.lng], { pane: "routes",
-              radius: 10, color: "#4F46E5", weight: 3, fill: false }).addTo(map);
-          }
+          window.RR.focusSegment(
+            it.segment_id, it.lat != null ? [it.lat, it.lng] : null
+          );
           window.RR.selectSegment(it.segment_id);
         });
         box.appendChild(row);
