@@ -399,17 +399,6 @@ tutarlılığı bozmadan katılamaz — bu alanlar suç katmanında "veri yok" o
 - [x] **v5** — doğal dil narration katmanı (qwen2.5, sayısal doğrulamalı) + model
   iyileştirme deneyi (B1 + L2R ölçüldü, hotspot hâlâ önde — dürüstçe raporlandı)
 - [x] **v6** — istek-üzerine rapor motoru (9 rapor türü, arşiv, yönetici brifingi)
-
-## 👥 Ekip
-
-| | Ekip üyesi |
-|:---:|---|
-| 🧑‍💻 | **Mehmet Efe Aytaş** |
-| 🧑‍💻 | **Lokman** |
-| 🧑‍💻 | **Sıla Saatli** |
-| 🧑‍💻 | **Ramazan Bozkurt** |
-| 🧑‍💻 | **Sümeyye Eliaçık** |
-
 ---
 
 <div align="center">
